@@ -2,160 +2,223 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport"
-        content="width=device-width, initial-scale=1.0">
-  <title>Mindspace Spatial V1</title>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
 
-  <style>
-    * {
-      box-sizing: border-box;
-    }
+<title>Mindspace Spatial V1.1</title>
 
-    body {
-      margin: 0;
-      background: #101820;
-      color: #ffffff;
-      font-family: Arial, sans-serif;
-    }
+<style>
 
-    header {
-      padding: 20px;
-    }
+* {
+  box-sizing: border-box;
+}
 
-    h1 {
-      margin: 0 0 8px;
-      font-size: 23px;
-      letter-spacing: 2px;
-    }
+body {
+  margin: 0;
+  background: #101820;
+  color: white;
+  font-family: Arial, sans-serif;
+}
 
-    p {
-      color: #aabcc8;
-      font-size: 13px;
-    }
+header {
+  padding: 20px;
+}
 
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 16px;
-    }
+h1 {
+  margin: 0;
+  font-size: 23px;
+  letter-spacing: 3px;
+}
 
-    button {
-      border: none;
-      border-radius: 12px;
-      padding: 12px 18px;
-      background: #e9c788;
-      color: #26302e;
-      font-weight: bold;
-      cursor: pointer;
-    }
+p {
+  font-size: 13px;
+  color: #a9bdc7;
+}
 
-    button:disabled {
-      opacity: 0.4;
-    }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
 
-    #status {
-      padding: 12px 20px;
-      color: #9edfc1;
-      font-size: 14px;
-    }
+button {
+  border: none;
+  border-radius: 12px;
+  padding: 12px 18px;
+  background: #e8c98d;
+  color: #25332d;
+  font-weight: bold;
+  cursor: pointer;
+}
 
-    #stage {
-      position: relative;
-      width: 100%;
-      max-width: 1200px;
-      margin: auto;
-      background: #000;
-    }
+button:disabled {
+  opacity: 0.4;
+}
 
-    canvas {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+#status {
+  padding: 12px 20px;
+  color: #a6e4c5;
+  font-size: 14px;
+}
 
-    video {
-      display: none;
-    }
+#stage {
+  position: relative;
+  max-width: 1200px;
+  margin: auto;
+  background: #07151c;
+}
 
-    #info {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      padding: 16px;
-    }
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
 
-    .data {
-      background: #1d2a34;
-      padding: 14px;
-      border-radius: 12px;
-      text-align: center;
-    }
+video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
 
-    .data span {
-      display: block;
-      color: #aabcc8;
-      font-size: 12px;
-      margin-bottom: 8px;
-    }
+#info {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 16px;
+}
 
-    .data strong {
-      font-size: 19px;
-      color: #f4d8a4;
-    }
+.data {
+  padding: 14px 5px;
+  border-radius: 12px;
+  background: #1c2b34;
+  text-align: center;
+}
 
-    #stage:fullscreen {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      max-width: none;
-      background: #000;
-    }
+.data span {
+  display: block;
+  font-size: 11px;
+  color: #a9bdc7;
+  margin-bottom: 8px;
+}
 
-    #stage:fullscreen canvas {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-    }
-  </style>
+.data strong {
+  font-size: 18px;
+  color: #f5dba7;
+}
+
+.settings {
+  padding: 0 20px 20px;
+  font-size: 13px;
+  color: #a9bdc7;
+}
+
+input[type="range"] {
+  width: 180px;
+  vertical-align: middle;
+}
+
+#stage:fullscreen,
+#stage.expanded {
+  background: #000;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#stage.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+#stage:fullscreen canvas,
+#stage.expanded canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#exit {
+  display: none;
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 101;
+  opacity: 0.7;
+}
+
+#stage:fullscreen #exit,
+#stage.expanded #exit {
+  display: block;
+}
+
+</style>
 </head>
 
 <body>
 
 <header>
-  <h1>MINDSPACE SPATIAL</h1>
-  <p>即時心智空間 · V1.0</p>
 
-  <div class="controls">
-    <button id="start" disabled>
-      開啟後置鏡頭
-    </button>
+<h1>MINDSPACE SPATIAL</h1>
 
-    <button id="stop" disabled>
-      停止鏡頭
-    </button>
+<p>即時心智空間 · V1.1 · 無外部程式庫</p>
 
-    <button id="view">
-      切換世界模式
-    </button>
+<div class="controls">
 
-    <button id="fullscreen">
-      全螢幕
-    </button>
-  </div>
+  <button id="start">
+    開啟後置鏡頭
+  </button>
+
+  <button id="stop" disabled>
+    停止鏡頭
+  </button>
+
+  <button id="view">
+    切換世界模式
+  </button>
+
+  <button id="fullscreen">
+    全螢幕
+  </button>
+
+  <button id="reset">
+    重置測試世界
+  </button>
+
+</div>
+
 </header>
 
 <div id="status">
-  正在載入 OpenCV.js...
+  系統已準備完成，請開啟後置鏡頭。
 </div>
 
 <div id="stage">
-  <video id="video" autoplay muted playsinline></video>
-  <canvas id="output" width="640" height="480"></canvas>
+
+  <video id="video"
+         autoplay
+         muted
+         playsinline>
+  </video>
+
+  <canvas id="output"
+          width="960"
+          height="540">
+  </canvas>
+
+  <button id="exit">
+    返回
+  </button>
+
 </div>
 
 <div id="info">
+
   <div class="data">
     <span>X 座標</span>
     <strong id="dataX">--</strong>
@@ -167,124 +230,209 @@
   </div>
 
   <div class="data">
-    <span>輪廓面積比例</span>
+    <span>面積比例</span>
     <strong id="dataArea">--</strong>
   </div>
 
   <div class="data">
-    <span>移動速度 px/s</span>
+    <span>速度 px/s</span>
     <strong id="dataSpeed">--</strong>
   </div>
+
+</div>
+
+<div class="settings">
+
+  色彩辨識門檻：
+
+  <input id="threshold"
+         type="range"
+         min="15"
+         max="110"
+         value="45">
+
+  <span id="thresholdValue">45</span>
+
+  <p>
+    辨識不到積木時可降低門檻；
+    誤判太多時可提高門檻。
+  </p>
+
 </div>
 
 <script>
-const video = document.getElementById("video");
-const canvas = document.getElementById("output");
+
+"use strict";
+
+// ==========================================
+// 01｜基本設定
+// ==========================================
+
+const $ = id => document.getElementById(id);
+
+const video = $("video");
+const canvas = $("output");
 const ctx = canvas.getContext("2d");
 
-const statusEl = document.getElementById("status");
-const startBtn = document.getElementById("start");
-const stopBtn = document.getElementById("stop");
-
 const capture = document.createElement("canvas");
+
 const captureCtx = capture.getContext("2d", {
   willReadFrequently: true
 });
 
+const statusEl = $("status");
+
+let W = 960;
+let H = 540;
+
+// 低解析度辨識，降低平板運算量
+
+let DW = 160;
+let DH = 90;
+
 let stream = null;
 let running = false;
-let ready = false;
+let starting = false;
 let worldMode = false;
+
 let frameID = null;
+let lastFrame = 0;
+let lastDetect = 0;
+let lastSeen = 0;
+let lastPositionTime = 0;
 
-let W = 640;
-let H = 480;
+let lastWave = 0;
+let lastPlant = 0;
+let lastParticle = 0;
 
-let src = null;
-let rgb = null;
-let hsv = null;
-let mask = null;
-let lower = null;
-let upper = null;
-let kernel = null;
+let colorThreshold = 45;
 
-let target = {
+let mask;
+let visited;
+let queue;
+
+let particles = [];
+let waves = [];
+let plants = [];
+let creatures = [];
+
+const target = {
   visible: false,
   x: 0,
   y: 0,
   area: 0,
   speed: 0,
-  rect: null
+  rect: null,
+  color: [255, 210, 130]
 };
 
-let particles = [];
-let waves = [];
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
 
-let lastSeen = 0;
-let lastDetect = 0;
-let lastPositionTime = 0;
-let lastFrame = 0;
-let lastWave = 0;
+function random(min, max) {
+  return min + Math.random() * (max - min);
+}
 
-// ========================================
-// OpenCV 載入
-// ========================================
-
-async function onOpenCVLoaded() {
-  try {
-    if (typeof cv.then === "function") {
-      cv = await cv;
-    }
-
-    if (!cv.Mat) {
-      cv.onRuntimeInitialized = markReady;
-    } else {
-      markReady();
-    }
-  } catch (error) {
-    statusEl.textContent =
-      "OpenCV 初始化失敗：" + error.message;
+function setStatus(text) {
+  if (statusEl.textContent !== text) {
+    statusEl.textContent = text;
   }
 }
 
-function markReady() {
-  if (ready) return;
+// ==========================================
+// 02｜初始化辨識空間
+// ==========================================
 
-  ready = true;
-  startBtn.disabled = false;
+function setupDetection() {
 
-  statusEl.textContent =
-    "辨識系統已準備完成，請開啟鏡頭。";
+  DW = 160;
+
+  DH = Math.max(
+    1,
+    Math.round(DW * H / W)
+  );
+
+  capture.width = DW;
+  capture.height = DH;
+
+  const size = DW * DH;
+
+  mask = new Uint8Array(size);
+  visited = new Uint8Array(size);
+  queue = new Int32Array(size);
+
 }
 
-// ========================================
-// 開啟真實後置鏡頭
-// ========================================
+// ==========================================
+// 03｜真實後置鏡頭
+// ==========================================
 
 async function startCamera() {
-  if (!ready || running || stream) return;
 
-  startBtn.disabled = true;
+  if (running || starting) return;
+
+  starting = true;
+  $("start").disabled = true;
 
   try {
+
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("請使用 HTTPS 網頁開啟鏡頭");
+      throw new Error(
+        "請使用 HTTPS 網頁及支援攝影機的瀏覽器"
+      );
     }
 
+    setStatus("正在開啟後置鏡頭...");
+
     stream = await navigator.mediaDevices.getUserMedia({
+
       video: {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 }
+        facingMode: {
+          ideal: "environment"
+        },
+        width: {
+          ideal: 1280
+        },
+        height: {
+          ideal: 720
+        },
+        frameRate: {
+          ideal: 30
+        }
       },
+
       audio: false
+
     });
 
     video.srcObject = stream;
+
     await video.play();
 
-    W = 640;
+    if (!video.videoWidth || !video.videoHeight) {
+
+      await new Promise((resolve, reject) => {
+
+        const timer = setTimeout(() => {
+          reject(new Error("攝影機影像初始化逾時"));
+        }, 10000);
+
+        video.addEventListener(
+          "loadedmetadata",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true }
+        );
+
+      });
+
+    }
+
+    W = 960;
+
     H = Math.round(
       W * video.videoHeight / video.videoWidth
     );
@@ -292,222 +440,418 @@ async function startCamera() {
     canvas.width = W;
     canvas.height = H;
 
-    capture.width = W;
-    capture.height = H;
-
-    src = new cv.Mat(H, W, cv.CV_8UC4);
-    rgb = new cv.Mat(H, W, cv.CV_8UC3);
-    hsv = new cv.Mat(H, W, cv.CV_8UC3);
-    mask = new cv.Mat(H, W, cv.CV_8UC1);
-
-    // HSV 彩色物件辨識範圍
-    lower = new cv.Mat(
-      H, W, cv.CV_8UC3,
-      new cv.Scalar(0, 70, 55)
-    );
-
-    upper = new cv.Mat(
-      H, W, cv.CV_8UC3,
-      new cv.Scalar(179, 255, 255)
-    );
-
-    kernel = cv.Mat.ones(
-      5, 5, cv.CV_8U
-    );
+    setupDetection();
+    resetWorld();
 
     running = true;
-    stopBtn.disabled = false;
 
     lastFrame = performance.now();
     lastDetect = 0;
     lastPositionTime = 0;
+    lastSeen = 0;
 
-    statusEl.textContent =
-      "鏡頭已開啟，請將彩色積木放在白色背景上。";
+    $("stop").disabled = false;
+
+    setStatus(
+      "鏡頭已開啟，請將彩色積木放在白色桌面上。"
+    );
 
     frameID = requestAnimationFrame(loop);
 
   } catch (error) {
+
     stopCamera();
 
-    statusEl.textContent =
-      "鏡頭開啟失敗：" + error.message;
+    setStatus(
+      "鏡頭開啟失敗：" + error.message
+    );
+
+  } finally {
+
+    starting = false;
+    $("start").disabled = running;
+
   }
+
 }
 
-// ========================================
-// 積木輪廓辨識
-// ========================================
+// ==========================================
+// 04｜色彩辨識
+// 完全使用原生 JavaScript
+// ==========================================
 
-function detectObject(now) {
-  captureCtx.drawImage(video, 0, 0, W, H);
+function createColorMask(pixels) {
 
-  const pixels = captureCtx.getImageData(
-    0, 0, W, H
-  );
+  for (let i = 0; i < mask.length; i++) {
 
-  src.data.set(pixels.data);
+    const index = i * 4;
 
-  cv.cvtColor(
-    src, rgb, cv.COLOR_RGBA2RGB
-  );
+    const r = pixels[index];
+    const g = pixels[index + 1];
+    const b = pixels[index + 2];
 
-  cv.cvtColor(
-    rgb, hsv, cv.COLOR_RGB2HSV
-  );
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
 
-  cv.inRange(hsv, lower, upper, mask);
+    const difference = max - min;
 
-  // 清除細小雜訊
-  cv.morphologyEx(
-    mask,
-    mask,
-    cv.MORPH_OPEN,
-    kernel
-  );
+    const saturation =
+      max > 0 ? difference / max : 0;
 
-  // 連接相鄰區域
-  cv.morphologyEx(
-    mask,
-    mask,
-    cv.MORPH_CLOSE,
-    kernel
-  );
+    // 初步降低部分膚色干擾
+    // 不是完整的手部辨識
 
-  const contours = new cv.MatVector();
-  const hierarchy = new cv.Mat();
+    const possibleSkin =
+      r > 95 &&
+      g > 40 &&
+      b > 20 &&
+      r > g &&
+      g > b &&
+      r - g > 12 &&
+      saturation < 0.48;
+
+    const isColor =
+      difference >= colorThreshold &&
+      saturation > 0.23 &&
+      max > 55 &&
+      !possibleSkin;
+
+    mask[i] = isColor ? 1 : 0;
+
+  }
+
+}
+
+// ==========================================
+// 05｜最大連通區域辨識
+// ==========================================
+
+function findLargestObject(pixels) {
+
+  visited.fill(0);
 
   let best = null;
 
-  try {
-    cv.findContours(
-      mask,
-      contours,
-      hierarchy,
-      cv.RETR_EXTERNAL,
-      cv.CHAIN_APPROX_SIMPLE
+  for (let start = 0; start < mask.length; start++) {
+
+    if (!mask[start] || visited[start]) {
+      continue;
+    }
+
+    let head = 0;
+    let tail = 0;
+
+    queue[tail++] = start;
+    visited[start] = 1;
+
+    let count = 0;
+
+    let sumX = 0;
+    let sumY = 0;
+
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+
+    let minX = DW;
+    let minY = DH;
+
+    let maxX = 0;
+    let maxY = 0;
+
+    while (head < tail) {
+
+      const index = queue[head++];
+
+      const x = index % DW;
+      const y = Math.floor(index / DW);
+
+      count++;
+
+      sumX += x;
+      sumY += y;
+
+      sumR += pixels[index * 4];
+      sumG += pixels[index * 4 + 1];
+      sumB += pixels[index * 4 + 2];
+
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+
+      // 搜尋相鄰像素
+
+      for (let dy = -1; dy <= 1; dy++) {
+
+        for (let dx = -1; dx <= 1; dx++) {
+
+          if (dx === 0 && dy === 0) continue;
+
+          const nx = x + dx;
+          const ny = y + dy;
+
+          if (
+            nx < 0 ||
+            ny < 0 ||
+            nx >= DW ||
+            ny >= DH
+          ) {
+            continue;
+          }
+
+          const next = ny * DW + nx;
+
+          if (mask[next] && !visited[next]) {
+
+            visited[next] = 1;
+            queue[tail++] = next;
+
+          }
+
+        }
+
+      }
+
+    }
+
+    const minimumArea = Math.max(
+      12,
+      DW * DH * 0.0015
     );
 
-    for (let i = 0; i < contours.size(); i++) {
-      const contour = contours.get(i);
+    if (count < minimumArea) continue;
 
-      try {
-        const area = cv.contourArea(contour);
+    if (count > DW * DH * 0.6) continue;
 
-        if (area < W * H * 0.0015) continue;
-        if (area > W * H * 0.6) continue;
+    if (!best || count > best.count) {
 
-        if (!best || area > best.area) {
-          const m = cv.moments(contour);
+      best = {
 
-          if (m.m00 === 0) continue;
+        count,
 
-          best = {
-            area: area,
-            x: m.m10 / m.m00,
-            y: m.m01 / m.m00,
-            rect: cv.boundingRect(contour)
-          };
+        x: sumX / count,
+        y: sumY / count,
+
+        color: [
+          Math.round(sumR / count),
+          Math.round(sumG / count),
+          Math.round(sumB / count)
+        ],
+
+        rect: {
+          x: minX,
+          y: minY,
+          width: maxX - minX + 1,
+          height: maxY - minY + 1
         }
-      } finally {
-        contour.delete();
-      }
+
+      };
+
     }
-  } finally {
-    contours.delete();
-    hierarchy.delete();
+
   }
 
-  if (best) {
-    const wasVisible = target.visible;
+  return best;
+
+}
+
+// ==========================================
+// 06｜即時位置與面積追蹤
+// ==========================================
+
+function detectObject(now) {
+
+  if (video.readyState < 2) return;
+
+  captureCtx.drawImage(
+    video, 0, 0, DW, DH
+  );
+
+  const image = captureCtx.getImageData(
+    0, 0, DW, DH
+  );
+
+  const pixels = image.data;
+
+  createColorMask(pixels);
+
+  const best = findLargestObject(pixels);
+
+  if (!best) {
+
+    if (now - lastSeen > 350) {
+
+      target.visible = false;
+      target.speed = 0;
+
+      setStatus("等待彩色積木進入感應區域...");
+
+    }
+
+    return;
+
+  }
+
+  const sx = W / DW;
+  const sy = H / DH;
+
+  const x = best.x * sx;
+  const y = best.y * sy;
+
+  const area = best.count * sx * sy;
+
+  if (!target.visible) {
+
+    target.x = x;
+    target.y = y;
+    target.area = area;
+    target.speed = 0;
+
+    addWave(x, y);
+
+  } else {
 
     const oldX = target.x;
     const oldY = target.y;
 
-    if (!wasVisible) {
-      target.x = best.x;
-      target.y = best.y;
-      target.speed = 0;
-      target.area = best.area;
+    target.x += (x - target.x) * 0.45;
+    target.y += (y - target.y) * 0.45;
 
-      waves.push({
-        x: target.x,
-        y: target.y,
-        age: 0
-      });
-    } else {
-      target.x += (best.x - target.x) * 0.4;
-      target.y += (best.y - target.y) * 0.4;
+    const dt = Math.max(
+      0.016,
+      (now - lastPositionTime) / 1000
+    );
 
-      const dt = Math.max(
-        0.016,
-        (now - lastPositionTime) / 1000
-      );
+    const speed = Math.hypot(
+      target.x - oldX,
+      target.y - oldY
+    ) / dt;
 
-      const speed = Math.hypot(
-        target.x - oldX,
-        target.y - oldY
-      ) / dt;
+    target.speed +=
+      (speed - target.speed) * 0.35;
 
-      target.speed +=
-        (speed - target.speed) * 0.3;
+    target.area +=
+      (area - target.area) * 0.3;
 
-      target.area +=
-        (best.area - target.area) * 0.25;
-    }
-
-    target.rect = best.rect;
-    target.visible = true;
-
-    lastSeen = now;
-    lastPositionTime = now;
-
-    statusEl.textContent =
-      "已感應到彩色作品";
-
-  } else if (now - lastSeen > 300) {
-    target.visible = false;
-    target.speed = 0;
-
-    statusEl.textContent =
-      "等待作品進入感應區域...";
   }
+
+  target.rect = {
+
+    x: best.rect.x * sx,
+    y: best.rect.y * sy,
+
+    width: best.rect.width * sx,
+    height: best.rect.height * sy
+
+  };
+
+  target.color = best.color;
+  target.visible = true;
+
+  lastSeen = now;
+  lastPositionTime = now;
+
+  setStatus("已感應到實體作品");
+
 }
 
-// ========================================
-// 心智空間光圈
-// ========================================
+// ==========================================
+// 07｜心智空間範圍
+// ==========================================
+
+function getRadius() {
+
+  if (!target.rect) return 40;
+
+  return clamp(
+
+    Math.hypot(
+      target.rect.width,
+      target.rect.height
+    ) * 0.5 + 18,
+
+    30,
+
+    Math.min(W, H) * 0.35
+
+  );
+
+}
+
+// ==========================================
+// 08｜世界背景
+// ==========================================
+
+function drawWorld(time) {
+
+  const bg = ctx.createLinearGradient(
+    0, 0, W, H
+  );
+
+  bg.addColorStop(0, "#122e32");
+  bg.addColorStop(0.5, "#173c39");
+  bg.addColorStop(1, "#0b1c2b");
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // 微弱星光
+
+  for (let i = 0; i < 100; i++) {
+
+    const x = (i * 137.52) % W;
+    const y = (i * 79.13) % H;
+
+    const alpha =
+      0.08 +
+      Math.pow(Math.sin(time + i), 2) * 0.2;
+
+    ctx.fillStyle =
+      `rgba(180,230,220,${alpha})`;
+
+    ctx.beginPath();
+
+    ctx.arc(
+      x, y,
+      0.5 + i % 3 * 0.4,
+      0, Math.PI * 2
+    );
+
+    ctx.fill();
+
+  }
+
+}
+
+// ==========================================
+// 09｜金色呼吸光圈
+// ==========================================
 
 function drawAura(time) {
+
   if (!target.visible) return;
 
   const x = target.x;
   const y = target.y;
 
-  const objectRadius = target.rect
-    ? Math.hypot(
-        target.rect.width,
-        target.rect.height
-      ) * 0.5
-    : 30;
-
   const radius =
-    Math.max(30, objectRadius + 12)
-    + Math.sin(time * 2) * 3;
+    getRadius() + Math.sin(time * 2) * 3;
 
   ctx.save();
 
   const glow = ctx.createRadialGradient(
     x, y, radius * 0.3,
-    x, y, radius * 1.8
+    x, y, radius * 1.9
   );
 
   glow.addColorStop(
-    0, "rgba(255,220,150,0.05)"
+    0, "rgba(255,220,150,0.03)"
   );
 
   glow.addColorStop(
-    0.5, "rgba(255,205,110,0.24)"
+    0.5, "rgba(255,205,110,0.25)"
   );
 
   glow.addColorStop(
@@ -524,7 +868,7 @@ function drawAura(time) {
   );
 
   ctx.shadowColor = "#ffda91";
-  ctx.shadowBlur = 15;
+  ctx.shadowBlur = 16;
 
   ctx.strokeStyle = "#fff0bd";
   ctx.lineWidth = 1.8;
@@ -534,22 +878,29 @@ function drawAura(time) {
   ctx.stroke();
 
   ctx.shadowBlur = 5;
-  ctx.strokeStyle = "rgba(255,220,150,0.5)";
   ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(255,220,150,0.6)";
+
+  ctx.setLineDash([12, 7, 2, 7]);
 
   ctx.beginPath();
+
   ctx.arc(
     x, y,
     radius + 9,
-    time * 0.3,
-    time * 0.3 + Math.PI * 1.6
+    time * 0.25,
+    time * 0.25 + Math.PI * 2
   );
-  ctx.stroke();
 
-  // 環繞粒子
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 環繞星光
+
   for (let i = 0; i < 48; i++) {
+
     const angle =
-      i * 2.399963 + time * 0.2;
+      i * 2.399963 + time * 0.18;
 
     const distance =
       radius + Math.sin(i + time) * 12;
@@ -561,71 +912,98 @@ function drawAura(time) {
       y + Math.sin(angle) * distance;
 
     ctx.globalAlpha =
-      0.25 + Math.pow(
-        Math.sin(time * 1.5 + i), 2
-      ) * 0.75;
+      0.25 +
+      Math.pow(Math.sin(time * 1.5 + i), 2) * 0.75;
 
-    ctx.fillStyle = "#ffe7b2";
+    ctx.fillStyle = "#ffe9ba";
 
     ctx.beginPath();
+
     ctx.arc(
       px, py,
-      0.6 + (i % 4) * 0.4,
+      0.7 + i % 4 * 0.4,
       0, Math.PI * 2
     );
+
     ctx.fill();
+
   }
 
   ctx.restore();
+
 }
 
-// ========================================
-// 移動粒子
-// ========================================
+// ==========================================
+// 10｜粒子移動軌跡
+// ==========================================
 
-function updateParticles(dt) {
-  if (target.visible && target.speed > 20) {
-    const count = Math.min(
-      8,
-      Math.ceil(target.speed / 70)
+function updateParticles(dt, now) {
+
+  if (
+    target.visible &&
+    target.speed > 20 &&
+    now - lastParticle > 30
+  ) {
+
+    const count = clamp(
+      Math.ceil(target.speed / 80),
+      1, 8
     );
 
     for (let i = 0; i < count; i++) {
+
       particles.push({
-        x: target.x + (Math.random() - 0.5) * 25,
-        y: target.y + (Math.random() - 0.5) * 25,
-        vx: (Math.random() - 0.5) * 30,
-        vy: (Math.random() - 0.5) * 30,
+
+        x: target.x + random(-20, 20),
+        y: target.y + random(-20, 20),
+
+        vx: random(-25, 25),
+        vy: random(-25, 25),
+
         life: 1,
-        size: 1 + Math.random() * 2
+        size: random(1, 3)
+
       });
+
     }
+
+    lastParticle = now;
+
   }
 
-  if (particles.length > 400) {
+  if (particles.length > 300) {
+
     particles.splice(
-      0, particles.length - 400
+      0, particles.length - 300
     );
+
   }
 
   ctx.save();
 
   for (const p of particles) {
+
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.life -= dt * 0.8;
+
+    p.life -= dt * 0.7;
 
     ctx.globalAlpha = Math.max(0, p.life);
-    ctx.fillStyle = "#ffe5a8";
-    ctx.shadowColor = "#ffc870";
+
+    ctx.fillStyle = "#ffe7ac";
+    ctx.shadowColor = "#ffd178";
     ctx.shadowBlur = 8;
 
     ctx.beginPath();
+
     ctx.arc(
-      p.x, p.y, p.size,
+      p.x, p.y,
+      p.size,
       0, Math.PI * 2
     );
+
     ctx.fill();
+
   }
 
   ctx.restore();
@@ -633,120 +1011,641 @@ function updateParticles(dt) {
   particles = particles.filter(
     p => p.life > 0
   );
+
 }
 
-// ========================================
-// 擴散光波
-// ========================================
+// ==========================================
+// 11｜光波擴散
+// ==========================================
+
+function addWave(x, y) {
+
+  waves.push({
+    x,
+    y,
+    age: 0
+  });
+
+}
 
 function updateWaves(dt, now) {
+
   if (
     target.visible &&
-    target.speed > 35 &&
-    now - lastWave > 350
+    target.speed > 40 &&
+    now - lastWave > 400
   ) {
-    waves.push({
-      x: target.x,
-      y: target.y,
-      age: 0
-    });
+
+    addWave(target.x, target.y);
 
     lastWave = now;
+
   }
 
   ctx.save();
 
   for (const wave of waves) {
+
     wave.age += dt;
 
     ctx.globalAlpha = Math.max(
-      0, 1 - wave.age / 1.5
+      0,
+      1 - wave.age / 1.8
     );
 
-    ctx.strokeStyle = "#ffe6b4";
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "#ffe5b2";
+    ctx.lineWidth = 1.3;
 
     ctx.beginPath();
+
     ctx.arc(
       wave.x,
       wave.y,
-      20 + wave.age * 65,
+      20 + wave.age * 75,
       0, Math.PI * 2
     );
+
     ctx.stroke();
+
   }
 
   ctx.restore();
 
   waves = waves.filter(
-    wave => wave.age < 1.5
+    wave => wave.age < 1.8
   );
+
 }
 
-// ========================================
-// 辨識資料顯示
-// ========================================
+// ==========================================
+// 12｜環境生長
+// ==========================================
+
+function growEnvironment(now) {
+
+  if (!target.visible) return;
+
+  if (target.speed > 100) return;
+
+  if (now - lastPlant < 350) return;
+
+  lastPlant = now;
+
+  const angle = random(
+    0, Math.PI * 2
+  );
+
+  const radius =
+    getRadius() + random(15, 85);
+
+  const x =
+    target.x + Math.cos(angle) * radius;
+
+  const y =
+    target.y + Math.sin(angle) * radius;
+
+  if (
+    x < 15 ||
+    x > W - 15 ||
+    y < 20 ||
+    y > H - 15
+  ) {
+    return;
+  }
+
+  const tooClose = plants.some(p =>
+    Math.hypot(p.x - x, p.y - y) < 19
+  );
+
+  if (tooClose) return;
+
+  if (plants.length >= 150) {
+
+    plants.shift();
+
+  }
+
+  plants.push({
+
+    x,
+    y,
+
+    type: Math.floor(random(0, 3)),
+
+    size: random(9, 23),
+
+    growth: 0,
+
+    phase: random(0, Math.PI * 2),
+
+    hue: random(130, 180)
+
+  });
+
+}
+
+// ==========================================
+// 13｜植物、花朵、晶體繪製
+// ==========================================
+
+function drawPlants(dt, time) {
+
+  for (const p of plants) {
+
+    p.growth = Math.min(
+      1,
+      p.growth + dt * 0.65
+    );
+
+    const growth =
+      1 - Math.pow(1 - p.growth, 3);
+
+    const size = p.size * growth;
+
+    ctx.save();
+
+    ctx.translate(p.x, p.y);
+
+    ctx.rotate(
+      Math.sin(time * 1.5 + p.phase) * 0.08
+    );
+
+    // 地面柔光
+
+    const glow = ctx.createRadialGradient(
+      0, 0, 0,
+      0, 0, Math.max(1, size * 1.8)
+    );
+
+    glow.addColorStop(
+      0, "rgba(120,240,185,0.15)"
+    );
+
+    glow.addColorStop(
+      1, "rgba(120,240,185,0)"
+    );
+
+    ctx.fillStyle = glow;
+
+    ctx.fillRect(
+      -size * 2,
+      -size * 2,
+      size * 4,
+      size * 4
+    );
+
+    // 植物
+
+    if (p.type === 0) {
+
+      ctx.strokeStyle = "#7fc9a1";
+      ctx.lineWidth = 1.5;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 3);
+      ctx.quadraticCurveTo(
+        4, -size * 0.5,
+        0, -size
+      );
+      ctx.stroke();
+
+      for (let j = 0; j < 3; j++) {
+
+        const yy = -size * (j + 1) / 4;
+
+        ctx.fillStyle =
+          `hsla(${p.hue},55%,65%,0.9)`;
+
+        ctx.beginPath();
+
+        ctx.ellipse(
+          -size * 0.23,
+          yy,
+          size * 0.13,
+          size * 0.3,
+          -0.8,
+          0, Math.PI * 2
+        );
+
+        ctx.ellipse(
+          size * 0.23,
+          yy - 3,
+          size * 0.13,
+          size * 0.3,
+          0.8,
+          0, Math.PI * 2
+        );
+
+        ctx.fill();
+
+      }
+
+    }
+
+    // 花朵
+
+    if (p.type === 1) {
+
+      ctx.strokeStyle = "#7ab99b";
+      ctx.lineWidth = 1.5;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 4);
+      ctx.lineTo(0, -size);
+      ctx.stroke();
+
+      ctx.translate(0, -size);
+
+      ctx.shadowColor = "#f8c5dd";
+      ctx.shadowBlur = 7;
+
+      for (let j = 0; j < 6; j++) {
+
+        const a = j * Math.PI / 3;
+
+        ctx.fillStyle = "#eab6d3";
+
+        ctx.beginPath();
+
+        ctx.ellipse(
+          Math.cos(a) * size * 0.24,
+          Math.sin(a) * size * 0.24,
+          size * 0.22,
+          size * 0.13,
+          a,
+          0, Math.PI * 2
+        );
+
+        ctx.fill();
+
+      }
+
+      ctx.fillStyle = "#fff2b0";
+
+      ctx.beginPath();
+
+      ctx.arc(
+        0, 0,
+        size * 0.15,
+        0, Math.PI * 2
+      );
+
+      ctx.fill();
+
+    }
+
+    // 發光晶體
+
+    if (p.type === 2) {
+
+      ctx.shadowColor = "#a6caff";
+      ctx.shadowBlur = 12;
+
+      const crystal = ctx.createLinearGradient(
+        -size * 0.4,
+        0,
+        size * 0.4,
+        -size
+      );
+
+      crystal.addColorStop(0, "#657dc5");
+      crystal.addColorStop(0.5, "#b4c7ff");
+      crystal.addColorStop(1, "#e5efff");
+
+      ctx.fillStyle = crystal;
+
+      ctx.beginPath();
+
+      ctx.moveTo(-size * 0.35, 0);
+      ctx.lineTo(-size * 0.4, -size * 0.65);
+      ctx.lineTo(0, -size * 1.3);
+      ctx.lineTo(size * 0.4, -size * 0.65);
+      ctx.lineTo(size * 0.3, 0);
+      ctx.closePath();
+
+      ctx.fill();
+
+      ctx.strokeStyle = "#e6f1ff";
+      ctx.lineWidth = 0.7;
+
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 1.3);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+
+    }
+
+    ctx.restore();
+
+  }
+
+}
+
+// ==========================================
+// 14｜虛擬生命初始化
+// ==========================================
+
+function createCreatures() {
+
+  creatures = [];
+
+  const colors = [
+    "#bce7cc",
+    "#f7d3a3",
+    "#c9b6ed",
+    "#a8d8f0"
+  ];
+
+  for (let i = 0; i < 9; i++) {
+
+    creatures.push({
+
+      x: random(30, W - 30),
+      y: random(30, H - 30),
+
+      vx: 0,
+      vy: 0,
+
+      phase: random(0, Math.PI * 2),
+
+      size: random(6, 11),
+
+      color: colors[i % colors.length],
+
+      personality: i % 3
+
+    });
+
+  }
+
+}
+
+// ==========================================
+// 15｜自主生命行為
+// ==========================================
+
+function updateCreatures(dt, time) {
+
+  for (const c of creatures) {
+
+    let vx =
+      Math.cos(time * 0.4 + c.phase) * 15;
+
+    let vy =
+      Math.sin(time * 0.5 + c.phase) * 15;
+
+    if (target.visible) {
+
+      const dx = target.x - c.x;
+      const dy = target.y - c.y;
+
+      const distance = Math.hypot(dx, dy);
+
+      const safeDistance = getRadius() + 12;
+
+      if (distance > 1) {
+
+        // 快速移動時，小生命會避開
+
+        if (
+          distance < safeDistance ||
+          (
+            target.speed > 250 &&
+            distance < safeDistance + 70
+          )
+        ) {
+
+          vx -= dx / distance * 90;
+          vy -= dy / distance * 90;
+
+        }
+
+        // 好奇型生命主動靠近
+
+        else if (
+          c.personality === 0 &&
+          distance < 300
+        ) {
+
+          vx += dx / distance * 32;
+          vy += dy / distance * 32;
+
+        }
+
+        // 跟隨型生命保持距離
+
+        else if (
+          c.personality === 1 &&
+          distance > safeDistance + 35
+        ) {
+
+          vx += dx / distance * 22;
+          vy += dy / distance * 22;
+
+        }
+
+        // 第三種生命保持自主探索
+
+      }
+
+    }
+
+    c.vx += (vx - c.vx) * 0.08;
+    c.vy += (vy - c.vy) * 0.08;
+
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+
+    c.x = clamp(c.x, 15, W - 15);
+    c.y = clamp(c.y, 15, H - 15);
+
+    drawCreature(c, time);
+
+  }
+
+}
+
+// ==========================================
+// 16｜發光小生命造型
+// ==========================================
+
+function drawCreature(c, time) {
+
+  const bob =
+    Math.sin(time * 3 + c.phase) * 3;
+
+  const s = c.size;
+
+  ctx.save();
+
+  ctx.translate(c.x, c.y + bob);
+
+  // 地面陰影
+
+  ctx.fillStyle = "rgba(0,0,0,0.16)";
+
+  ctx.beginPath();
+
+  ctx.ellipse(
+    0, s + 3,
+    s * 1.1, s * 0.4,
+    0, 0, Math.PI * 2
+  );
+
+  ctx.fill();
+
+  // 身體柔光
+
+  ctx.shadowColor = c.color;
+  ctx.shadowBlur = 12;
+
+  ctx.fillStyle = c.color;
+
+  ctx.beginPath();
+
+  ctx.ellipse(
+    0, 0,
+    s, s * 0.8,
+    0, 0, Math.PI * 2
+  );
+
+  ctx.fill();
+
+  // 兩側觸角
+
+  ctx.beginPath();
+
+  ctx.ellipse(
+    -s * 0.5,
+    -s * 0.85,
+    s * 0.22,
+    s * 0.55,
+    -0.3,
+    0, Math.PI * 2
+  );
+
+  ctx.ellipse(
+    s * 0.5,
+    -s * 0.85,
+    s * 0.22,
+    s * 0.55,
+    0.3,
+    0, Math.PI * 2
+  );
+
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+
+  // 眼睛
+
+  ctx.fillStyle = "#203d40";
+
+  ctx.beginPath();
+
+  ctx.arc(
+    -s * 0.3,
+    -1,
+    s * 0.13,
+    0, Math.PI * 2
+  );
+
+  ctx.arc(
+    s * 0.3,
+    -1,
+    s * 0.13,
+    0, Math.PI * 2
+  );
+
+  ctx.fill();
+
+  ctx.restore();
+
+}
+
+// ==========================================
+// 17｜辨識框
+// ==========================================
 
 function drawTracking() {
-  if (!target.visible || !target.rect) return;
+
+  if (!target.visible || !target.rect) {
+    return;
+  }
 
   const r = target.rect;
 
   ctx.save();
 
-  ctx.strokeStyle = "#6dffc0";
+  ctx.strokeStyle = "#75ffc0";
   ctx.lineWidth = 1.5;
-  ctx.setLineDash([5, 4]);
+
+  ctx.setLineDash([6, 4]);
 
   ctx.strokeRect(
-    r.x, r.y, r.width, r.height
+    r.x, r.y,
+    r.width, r.height
   );
 
   ctx.setLineDash([]);
 
-  ctx.fillStyle = "#6dffc0";
+  ctx.fillStyle = "#75ffc0";
 
   ctx.beginPath();
+
   ctx.arc(
-    target.x, target.y, 4,
+    target.x,
+    target.y,
+    4,
     0, Math.PI * 2
   );
+
   ctx.fill();
 
   ctx.restore();
+
 }
 
+// ==========================================
+// 18｜即時數據
+// ==========================================
+
 function updateInfo() {
-  document.getElementById("dataX").textContent =
+
+  $("dataX").textContent =
     target.visible
       ? (target.x / W).toFixed(3)
       : "--";
 
-  document.getElementById("dataY").textContent =
+  $("dataY").textContent =
     target.visible
       ? (target.y / H).toFixed(3)
       : "--";
 
-  document.getElementById("dataArea").textContent =
+  $("dataArea").textContent =
     target.visible
-      ? (target.area / (W * H) * 100)
-          .toFixed(1) + "%"
+      ? (
+          target.area / (W * H) * 100
+        ).toFixed(1) + "%"
       : "--";
 
-  document.getElementById("dataSpeed").textContent =
+  $("dataSpeed").textContent =
     target.visible
       ? Math.round(target.speed)
       : "--";
+
 }
 
-// ========================================
-// 即時運算與渲染
-// ========================================
+// ==========================================
+// 19｜主要動畫循環
+// ==========================================
 
 function loop(now) {
+
   if (!running) return;
 
   try {
+
     const dt = Math.min(
       0.05,
       (now - lastFrame) / 1000
@@ -754,133 +1653,241 @@ function loop(now) {
 
     lastFrame = now;
 
-    // 每約 66ms 執行一次影像辨識
+    const time = now / 1000;
+
+    // 每秒約 15 次影像辨識
+    // 畫面動畫獨立更新
+
     if (now - lastDetect >= 66) {
+
       detectObject(now);
+
       updateInfo();
+
       lastDetect = now;
+
     }
 
     if (worldMode) {
-      ctx.fillStyle = "#101e25";
-      ctx.fillRect(0, 0, W, H);
+
+      drawWorld(time);
+
     } else {
-      ctx.drawImage(video, 0, 0, W, H);
+
+      ctx.drawImage(
+        video, 0, 0, W, H
+      );
+
     }
 
+    growEnvironment(now);
+
+    drawPlants(dt, time);
+
     updateWaves(dt, now);
-    updateParticles(dt);
-    drawAura(now / 1000);
+
+    updateParticles(dt, now);
+
+    updateCreatures(dt, time);
+
+    drawAura(time);
 
     if (!worldMode) {
+
       drawTracking();
+
     }
 
     frameID = requestAnimationFrame(loop);
 
   } catch (error) {
+
     stopCamera();
 
-    statusEl.textContent =
-      "辨識運算失敗：" + error.message;
+    setStatus(
+      "辨識運算失敗：" + error.message
+    );
+
   }
+
 }
 
-// ========================================
-// 停止鏡頭與釋放記憶體
-// ========================================
+// ==========================================
+// 20｜重置暫時測試世界
+// ==========================================
+
+function resetWorld() {
+
+  particles = [];
+  waves = [];
+  plants = [];
+
+  lastWave = 0;
+  lastPlant = 0;
+  lastParticle = 0;
+
+  createCreatures();
+
+}
+
+// ==========================================
+// 21｜停止鏡頭
+// ==========================================
 
 function stopCamera() {
+
   running = false;
 
   if (frameID !== null) {
+
     cancelAnimationFrame(frameID);
+
     frameID = null;
+
   }
 
   if (stream) {
+
     stream.getTracks().forEach(
       track => track.stop()
     );
 
     stream = null;
+
   }
 
   video.srcObject = null;
 
-  [
-    src, rgb, hsv, mask,
-    lower, upper, kernel
-  ].forEach(mat => {
-    if (mat) mat.delete();
-  });
-
-  src = rgb = hsv = mask = null;
-  lower = upper = kernel = null;
-
   target.visible = false;
+  target.speed = 0;
+  target.rect = null;
+
   particles = [];
   waves = [];
 
-  startBtn.disabled = !ready;
-  stopBtn.disabled = true;
+  $("start").disabled = false;
+  $("stop").disabled = true;
 
-  ctx.clearRect(0, 0, W, H);
+  drawWorld(performance.now() / 1000);
+
   updateInfo();
 
-  statusEl.textContent = "鏡頭已停止";
+  setStatus("鏡頭已停止");
+
 }
 
-// ========================================
-// 操作按鈕
-// ========================================
+// ==========================================
+// 22｜全螢幕
+// ==========================================
 
-startBtn.addEventListener(
-  "click", startCamera
+async function enterFullscreen() {
+
+  const stage = $("stage");
+
+  try {
+
+    if (stage.requestFullscreen) {
+
+      await stage.requestFullscreen();
+
+    } else {
+
+      stage.classList.add("expanded");
+
+    }
+
+  } catch {
+
+    stage.classList.add("expanded");
+
+  }
+
+}
+
+async function exitFullscreen() {
+
+  $("stage").classList.remove("expanded");
+
+  if (document.fullscreenElement) {
+
+    await document.exitFullscreen();
+
+  }
+
+}
+
+// ==========================================
+// 23｜操作按鈕
+// ==========================================
+
+$("start").addEventListener(
+  "click",
+  startCamera
 );
 
-stopBtn.addEventListener(
-  "click", stopCamera
+$("stop").addEventListener(
+  "click",
+  stopCamera
 );
 
-document.getElementById("view")
-  .addEventListener("click", function () {
+$("view").addEventListener(
+  "click",
+  function () {
+
     worldMode = !worldMode;
 
     this.textContent = worldMode
       ? "切換鏡頭模式"
       : "切換世界模式";
-  });
 
-document.getElementById("fullscreen")
-  .addEventListener("click", async () => {
-    const stage = document.getElementById("stage");
+  }
+);
 
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (stage.requestFullscreen) {
-        await stage.requestFullscreen();
-      } else {
-        statusEl.textContent =
-          "此瀏覽器不支援網頁元素全螢幕";
-      }
-    } catch (error) {
-      statusEl.textContent =
-        "無法進入全螢幕：" + error.message;
-    }
-  });
+$("fullscreen").addEventListener(
+  "click",
+  enterFullscreen
+);
+
+$("exit").addEventListener(
+  "click",
+  exitFullscreen
+);
+
+$("reset").addEventListener(
+  "click",
+  resetWorld
+);
+
+$("threshold").addEventListener(
+  "input",
+  function () {
+
+    colorThreshold = Number(this.value);
+
+    $("thresholdValue").textContent =
+      colorThreshold;
+
+  }
+);
 
 window.addEventListener(
-  "pagehide", stopCamera
+  "pagehide",
+  stopCamera
 );
-</script>
 
-<script
-  async
-  src="https://docs.opencv.org/4.10.0/opencv.js"
-  onload="onOpenCVLoaded()"
-  onerror="document.getElementById('status').textContent='OpenCV 載入失敗，請確認網路連線。'">
+// ==========================================
+// 24｜網頁初始化
+// 不需要等待任何外部程式庫
+// ==========================================
+
+resetWorld();
+
+drawWorld(0);
+
+setStatus(
+  "V1.1 系統已準備完成，請開啟後置鏡頭。"
+);
+
 </script>
 
 </body>
