@@ -1,19 +1,11 @@
 
 /*************************************************
- * Mindspace Spatial Tracker V2.0
+ * Mindspace Spatial Tracker V3.0
  *
- * AI Hybrid Tracking
+ * Roboflow + Sparse Feature Tracking
+ * + Web Worker
  *
- * Roboflow V3 + Native Canvas Tracking
- *
- * 01 真實 AI 建立作品
- * 02 本機影像特徵比對
- * 03 多作品獨立追蹤
- * 04 AI 定期校正
- * 05 遮擋保護
- * 06 自動適應攝影機比例
- *
- * 相容 spatial-world.js V1.0
+ * Compatible with spatial-world.js V1.0
  *************************************************/
 
 (function () {
@@ -22,9 +14,13 @@
 
   const CONFIG = {
 
-    VERSION: "2.0.0",
+    VERSION: "3.0.0",
 
     MODEL_VERSION: 3,
+
+    WORKER_URL:
+
+      "./spatial-tracking-worker.js?v=3.0.0",
 
     AI_INTERVAL: 1200,
 
@@ -32,79 +28,69 @@
 
     LOCAL_WIDTH: 320,
 
-    LOCAL_INTERVAL: 40,
+    LOCAL_INTERVAL: 33,
 
     JPEG_QUALITY: 0.8,
 
     MIN_CONFIDENCE: 0.40,
 
-    MAX_TRACKS: 24,
+    MAX_TRACKS: 16,
 
-    TEMPLATE_SIZE: 12,
+    SMOOTHING: 35,
 
-    SEARCH_RADIUS: 28,
+    FADE_TIME: 500,
 
-    SEARCH_STEP: 4,
+    MAX_ERRORS: 5,
 
-    MATCH_THRESHOLD: 0.78,
-
-    MIN_TEMPLATE_VARIANCE: 12,
-
-    HOLD_TIME: 2500,
-
-    FADE_TIME: 650,
-
-    MAX_AI_AGE: 6500,
-
-    SMOOTHING: 25,
-
-    MAX_ERRORS: 5
+    WORKER_TIMEOUT: 12000
 
   };
 
 
   /***********************************************
-   * 01｜影像擷取
+   * 01｜影像 Canvas
    ***********************************************/
 
-  const aiCanvas =
-    document.createElement("canvas");
+  const aiCanvas = document.createElement("canvas");
 
-  const aiCtx =
-    aiCanvas.getContext("2d", {
+  const aiCtx = aiCanvas.getContext("2d");
 
-      willReadFrequently: true
+  const localCanvas = document.createElement("canvas");
 
-    });
+  const localCtx = localCanvas.getContext("2d", {
 
-  const localCanvas =
-    document.createElement("canvas");
+    willReadFrequently: true
 
-  const localCtx =
-    localCanvas.getContext("2d", {
-
-      willReadFrequently: true
-
-    });
+  });
 
 
   /***********************************************
-   * 02｜追蹤狀態
+   * 02｜系統狀態
    ***********************************************/
 
   let video = null;
+
+  let worker = null;
 
   let running = false;
 
   let inFlight = false;
 
+  let workerBusy = false;
+
+  let workerStartedAt = 0;
+
   let generation = 0;
+
+  let frameId = 0;
+
+  let lastSubmittedFrame = 0;
+
+  let lastWorkerFrame = 0;
 
   let timer = null;
 
-  let nextId = 1;
-
-  let tracks = [];
+  let tracks = new Map();
 
   let callbacks = {};
 
@@ -138,7 +124,11 @@
 
   let fpsStartedAt = 0;
 
-  let localWidth = 320;
+  let featureCount = 0;
+
+  let workerLatency = 0;
+
+  let localWidth = CONFIG.LOCAL_WIDTH;
 
   let localHeight = 180;
 
@@ -147,21 +137,9 @@
    * 03｜基本工具
    ***********************************************/
 
-  function clamp(value, min, max) {
+  function clamp(v, min, max) {
 
-    return Math.max(
-
-      min,
-
-      Math.min(max, value)
-
-    );
-
-  }
-
-  function lerp(a, b, amount) {
-
-    return a + (b - a) * amount;
+    return Math.max(min, Math.min(max, v));
 
   }
 
@@ -171,13 +149,9 @@
 
   }
 
-  function hasAuthorization() {
+  function authorized() {
 
-    return Boolean(
-
-      getAI()?.isAuthorized()
-
-    );
+    return Boolean(getAI()?.isAuthorized());
 
   }
 
@@ -197,7 +171,7 @@
 
       console.warn(
 
-        "Spatial Tracker callback:",
+        "Spatial callback:",
 
         error.message
 
@@ -209,13 +183,11 @@
 
   function setState(nextState, text) {
 
-    if (
+    if (state === nextState && message === text) {
 
-      state === nextState &&
+      return;
 
-      message === text
-
-    ) return;
+    }
 
     state = nextState;
 
@@ -233,7 +205,328 @@
 
 
   /***********************************************
-   * 04｜自動適應攝影機
+   * 04｜清除暫時追蹤狀態
+   ***********************************************/
+
+  function clearTracks() {
+
+    for (const track of tracks.values()) {
+
+      notify("onExit", {
+
+        id: track.id,
+
+        x: track.x,
+
+        y: track.y
+
+      });
+
+    }
+
+    tracks.clear();
+
+    featureCount = 0;
+
+  }
+
+
+  /***********************************************
+   * 05｜Worker 錯誤處理
+   ***********************************************/
+
+  function workerFailed(error) {
+
+    if (!running) return;
+
+    const failure = error instanceof Error
+
+      ? error
+
+      : new Error(String(error));
+
+    stop("error");
+
+    notify("onError", failure);
+
+  }
+
+
+  /***********************************************
+   * 06｜建立背景運算 Worker
+   ***********************************************/
+
+  function createWorker() {
+
+    if (typeof Worker === "undefined") {
+
+      throw new Error(
+
+        "此瀏覽器不支援 Web Worker"
+
+      );
+
+    }
+
+    if (worker) {
+
+      worker.terminate();
+
+    }
+
+    const instance = new Worker(
+
+      CONFIG.WORKER_URL
+
+    );
+
+    worker = instance;
+
+    workerBusy = false;
+
+    workerStartedAt = 0;
+
+    instance.onmessage = function(event) {
+
+      if (worker !== instance || !running) {
+
+        return;
+
+      }
+
+      const data = event.data;
+
+      if (data.generation !== generation) {
+
+        return;
+
+      }
+
+      if (data.type === "error") {
+
+        workerFailed(data.message);
+
+        return;
+
+      }
+
+      if (data.type !== "tracks") return;
+
+      if (data.reason === "frame") {
+
+        if (data.frameId === lastSubmittedFrame) {
+
+          workerBusy = false;
+
+        }
+
+        lastWorkerFrame = data.frameId;
+
+        localCost = Math.round(data.cost || 0);
+
+        workerLatency = Math.round(
+
+          performance.now() - data.time
+
+        );
+
+        updateFPS();
+
+      }
+
+      applyWorkerTracks(data);
+
+    };
+
+    instance.onerror = function(event) {
+
+      if (worker !== instance) return;
+
+      workerFailed(
+
+        event.message ||
+
+        "背景影像追蹤載入失敗"
+
+      );
+
+    };
+
+    instance.postMessage({
+
+      type: "reset",
+
+      generation
+
+    });
+
+  }
+
+
+  /***********************************************
+   * 07｜計算本機實際更新頻率
+   ***********************************************/
+
+  function updateFPS() {
+
+    const now = performance.now();
+
+    if (!fpsStartedAt) {
+
+      fpsStartedAt = now;
+
+    }
+
+    localFrames++;
+
+    const elapsed = now - fpsStartedAt;
+
+    if (elapsed >= 1000) {
+
+      localFPS = Math.round(
+
+        localFrames * 1000 / elapsed
+
+      );
+
+      localFrames = 0;
+
+      fpsStartedAt = now;
+
+    }
+
+  }
+
+
+  /***********************************************
+   * 08｜接收多物件追蹤位置
+   ***********************************************/
+
+  function applyWorkerTracks(data) {
+
+    const now = performance.now();
+
+    const incomingIds = new Set();
+
+    featureCount = 0;
+
+    for (const item of data.tracks) {
+
+      incomingIds.add(item.id);
+
+      featureCount += item.featureCount || 0;
+
+      let track = tracks.get(item.id);
+
+      if (!track) {
+
+        track = {
+
+          id: item.id,
+
+          x: item.x,
+
+          y: item.y,
+
+          targetX: item.x,
+
+          targetY: item.y,
+
+          width: item.width,
+
+          height: item.height,
+
+          targetWidth: item.width,
+
+          targetHeight: item.height,
+
+          alpha: 0,
+
+          speed: 0,
+
+          targetSpeed: 0,
+
+          bornAt: now,
+
+          removedAt: 0,
+
+          confidence: item.confidence,
+
+          localConfidence: item.localConfidence,
+
+          featureCount: item.featureCount,
+
+          state: item.state,
+
+          visible: true
+
+        };
+
+        tracks.set(item.id, track);
+
+        notify("onEnter", {
+
+          id: track.id,
+
+          x: track.x,
+
+          y: track.y,
+
+          width: track.width,
+
+          height: track.height,
+
+          confidence: track.confidence
+
+        });
+
+      }
+
+      track.targetX = item.x;
+
+      track.targetY = item.y;
+
+      track.targetWidth = item.width;
+
+      track.targetHeight = item.height;
+
+      track.targetSpeed = item.speed || 0;
+
+      track.confidence = item.confidence;
+
+      track.localConfidence = item.localConfidence;
+
+      track.featureCount = item.featureCount;
+
+      track.state = item.state;
+
+      track.removedAt = 0;
+
+    }
+
+    for (const track of tracks.values()) {
+
+      if (
+
+        !incomingIds.has(track.id) &&
+
+        !track.removedAt
+
+      ) {
+
+        track.removedAt = now;
+
+        track.state = "fading";
+
+      }
+
+    }
+
+  }
+
+
+  /***********************************************
+   * 09｜攝影機比例與解析度
    ***********************************************/
 
   function prepareCanvas() {
@@ -250,60 +543,71 @@
 
     const aspect =
 
-      video.videoHeight /
+      video.videoHeight / video.videoWidth;
 
-      video.videoWidth;
+    const width = CONFIG.LOCAL_WIDTH;
 
-    const nextWidth = CONFIG.LOCAL_WIDTH;
+    const height = Math.max(
 
-    const nextHeight = Math.max(
+      16,
 
-      1,
+      Math.round(width * aspect)
 
-      Math.round(nextWidth * aspect)
+    );
+
+    const changed =
+
+      localCanvas.width !== width ||
+
+      localCanvas.height !== height;
+
+    if (changed) {
+
+      localWidth = width;
+
+      localHeight = height;
+
+      localCanvas.width = width;
+
+      localCanvas.height = height;
+
+      generation++;
+
+      frameId = 0;
+
+      lastSubmittedFrame = 0;
+
+      lastWorkerFrame = 0;
+
+      lastVideoTime = -1;
+
+      clearTracks();
+
+      createWorker();
+
+    }
+
+    const aiHeight = Math.max(
+
+      16,
+
+      Math.round(CONFIG.AI_WIDTH * aspect)
 
     );
 
     if (
 
-      localCanvas.width !== nextWidth ||
+      aiCanvas.width !== CONFIG.AI_WIDTH ||
 
-      localCanvas.height !== nextHeight
+      aiCanvas.height !== aiHeight
 
     ) {
 
-      localWidth = nextWidth;
+      aiCanvas.width = CONFIG.AI_WIDTH;
 
-      localHeight = nextHeight;
-
-      localCanvas.width = localWidth;
-
-      localCanvas.height = localHeight;
-
-      // 攝影機比例改變後，
-      // 不繼續使用舊影像模板。
-
-      tracks = [];
-
-      generation++;
-
-      lastVideoTime = -1;
+      aiCanvas.height = aiHeight;
 
     }
-
-    aiCanvas.width = CONFIG.AI_WIDTH;
-
-    aiCanvas.height = Math.max(
-
-      1,
-
-      Math.round(
-
-        CONFIG.AI_WIDTH * aspect
-
-      )
-
-    );
 
     return true;
 
@@ -311,22 +615,19 @@
 
 
   /***********************************************
-   * 05｜擷取本機即時影像
+   * 10｜送出影格至背景 Worker
+   *
+   * Transferable ArrayBuffer
+   * 避免複製整份像素資料
    ***********************************************/
 
-  function captureLocalFrame() {
+  function sendFrame(source, now) {
 
-    if (
-
-      !video ||
-
-      video.readyState < 2
-
-    ) return null;
+    if (!worker || workerBusy) return null;
 
     localCtx.drawImage(
 
-      video,
+      source,
 
       0,
 
@@ -338,7 +639,7 @@
 
     );
 
-    return localCtx.getImageData(
+    const image = localCtx.getImageData(
 
       0,
 
@@ -349,15 +650,104 @@
       localHeight
 
     );
+
+    const id = ++frameId;
+
+    workerBusy = true;
+
+    workerStartedAt = performance.now();
+
+    lastSubmittedFrame = id;
+
+    worker.postMessage({
+
+      type: "frame",
+
+      generation,
+
+      frameId: id,
+
+      time: now,
+
+      width: localWidth,
+
+      height: localHeight,
+
+      buffer: image.data.buffer
+
+    }, [image.data.buffer]);
+
+    return id;
 
   }
 
 
   /***********************************************
-   * 06｜擷取 AI 影像
+   * 11｜本機影像輸入
    *
-   * 同時保留該次請求的影像，
-   * 避免使用錯誤時間點建立模板。
+   * Worker 忙碌時直接跳過影格，
+   * 不累積影像佇列。
+   ***********************************************/
+
+  function submitLocalFrame(now) {
+
+    if (
+
+      !running ||
+
+      document.hidden ||
+
+      !video ||
+
+      video.readyState < 2
+
+    ) return;
+
+    if (workerBusy) {
+
+      if (
+
+        performance.now() - workerStartedAt >
+
+          CONFIG.WORKER_TIMEOUT
+
+      ) {
+
+        workerFailed("背景追蹤運算逾時");
+
+      }
+
+      return;
+
+    }
+
+    if (
+
+      now - lastLocal < CONFIG.LOCAL_INTERVAL
+
+    ) return;
+
+    if (video.currentTime === lastVideoTime) {
+
+      return;
+
+    }
+
+    if (!prepareCanvas()) return;
+
+    lastLocal = now;
+
+    lastVideoTime = video.currentTime;
+
+    sendFrame(video, now);
+
+  }
+
+
+  /***********************************************
+   * 12｜擷取 AI 專用影格
+   *
+   * AI 與 Worker 使用相同時間點影像
    ***********************************************/
 
   function captureAIFrame() {
@@ -366,7 +756,9 @@
 
       !video ||
 
-      video.readyState < 2
+      video.readyState < 2 ||
+
+      workerBusy
 
     ) return null;
 
@@ -384,35 +776,31 @@
 
     );
 
-    localCtx.drawImage(
+    const capturedAt = performance.now();
+
+    const id = sendFrame(
 
       aiCanvas,
 
-      0,
-
-      0,
-
-      localWidth,
-
-      localHeight
+      capturedAt
 
     );
 
-    const pixels =
+    if (id === null) return null;
 
-      localCtx.getImageData(
+    lastLocal = capturedAt;
 
-        0,
-
-        0,
-
-        localWidth,
-
-        localHeight
-
-      );
+    lastVideoTime = video.currentTime;
 
     return {
+
+      id,
+
+      capturedAt,
+
+      width: aiCanvas.width,
+
+      height: aiCanvas.height,
 
       image: aiCanvas.toDataURL(
 
@@ -420,15 +808,7 @@
 
         CONFIG.JPEG_QUALITY
 
-      ),
-
-      pixels,
-
-      width: aiCanvas.width,
-
-      height: aiCanvas.height,
-
-      capturedAt: performance.now()
+      )
 
     };
 
@@ -436,564 +816,10 @@
 
 
   /***********************************************
-   * 07｜讀取影像特徵
-   *
-   * 同時保留亮度與色彩資訊。
+   * 13｜整理真實 AI 辨識結果
    ***********************************************/
 
-  function readFeature(image, x, y) {
-
-    const px = clamp(
-
-      Math.round(x),
-
-      0,
-
-      image.width - 1
-
-    );
-
-    const py = clamp(
-
-      Math.round(y),
-
-      0,
-
-      image.height - 1
-
-    );
-
-    const index =
-
-      (py * image.width + px) * 4;
-
-    const r = image.data[index];
-
-    const g = image.data[index + 1];
-
-    const b = image.data[index + 2];
-
-    return [
-
-      (r * 0.299 +
-
-       g * 0.587 +
-
-       b * 0.114),
-
-      r - g,
-
-      b - g
-
-    ];
-
-  }
-
-
-  /***********************************************
-   * 08｜建立作品影像模板
-   ***********************************************/
-
-  function buildTemplate(
-
-    image,
-
-    x,
-
-    y,
-
-    width,
-
-    height
-
-  ) {
-
-    const size = CONFIG.TEMPLATE_SIZE;
-
-    const pixelX = x * image.width;
-
-    const pixelY = y * image.height;
-
-    const pixelWidth =
-
-      width * image.width;
-
-    const pixelHeight =
-
-      height * image.height;
-
-    if (
-
-      pixelWidth < 8 ||
-
-      pixelHeight < 8
-
-    ) return null;
-
-    const samples = [];
-
-    let sum = 0;
-
-    let sumSquared = 0;
-
-    for (let row = 0; row < size; row++) {
-
-      for (let col = 0; col < size; col++) {
-
-        const dx =
-
-          ((col + 0.5) / size - 0.5) *
-
-          pixelWidth * 0.90;
-
-        const dy =
-
-          ((row + 0.5) / size - 0.5) *
-
-          pixelHeight * 0.90;
-
-        const feature = readFeature(
-
-          image,
-
-          pixelX + dx,
-
-          pixelY + dy
-
-        );
-
-        samples.push({
-
-          dx,
-
-          dy,
-
-          luma: feature[0],
-
-          colorA: feature[1],
-
-          colorB: feature[2]
-
-        });
-
-        sum += feature[0];
-
-        sumSquared +=
-
-          feature[0] * feature[0];
-
-      }
-
-    }
-
-    const count = samples.length;
-
-    const mean = sum / count;
-
-    const variance = Math.max(
-
-      0,
-
-      sumSquared / count -
-
-      mean * mean
-
-    );
-
-    const contrast = Math.sqrt(variance);
-
-    let colorVariation = 0;
-
-    for (const sample of samples) {
-
-      colorVariation +=
-
-        Math.abs(sample.colorA) +
-
-        Math.abs(sample.colorB);
-
-    }
-
-    colorVariation /= count;
-
-    // 避免沒有足夠特徵的區域
-    // 被當成可靠追蹤模板。
-
-    if (
-
-      contrast < CONFIG.MIN_TEMPLATE_VARIANCE &&
-
-      colorVariation < 15
-
-    ) return null;
-
-    return {
-
-      samples,
-
-      mean,
-
-      contrast,
-
-      width: pixelWidth,
-
-      height: pixelHeight
-
-    };
-
-  }
-
-
-  /***********************************************
-   * 09｜計算影像相似度
-   ***********************************************/
-
-  function compareTemplate(
-
-    image,
-
-    template,
-
-    centerX,
-
-    centerY
-
-  ) {
-
-    const halfW = template.width * 0.45;
-
-    const halfH = template.height * 0.45;
-
-    if (
-
-      centerX - halfW < 0 ||
-
-      centerY - halfH < 0 ||
-
-      centerX + halfW >= image.width ||
-
-      centerY + halfH >= image.height
-
-    ) return -1;
-
-    let luminanceError = 0;
-
-    let colorError = 0;
-
-    let brightnessDifference = 0;
-
-    const samples = template.samples;
-
-    const count = samples.length;
-
-    // 先估計整體亮度變化。
-
-    for (const sample of samples) {
-
-      const px = Math.round(
-
-        centerX + sample.dx
-
-      );
-
-      const py = Math.round(
-
-        centerY + sample.dy
-
-      );
-
-      const index =
-
-        (py * image.width + px) * 4;
-
-      const r = image.data[index];
-
-      const g = image.data[index + 1];
-
-      const b = image.data[index + 2];
-
-      const luma =
-
-        r * 0.299 +
-
-        g * 0.587 +
-
-        b * 0.114;
-
-      brightnessDifference +=
-
-        luma - sample.luma;
-
-    }
-
-    brightnessDifference = clamp(
-
-      brightnessDifference / count,
-
-      -30,
-
-      30
-
-    );
-
-    // 比對局部亮度及顏色特徵。
-
-    for (const sample of samples) {
-
-      const px = Math.round(
-
-        centerX + sample.dx
-
-      );
-
-      const py = Math.round(
-
-        centerY + sample.dy
-
-      );
-
-      const index =
-
-        (py * image.width + px) * 4;
-
-      const r = image.data[index];
-
-      const g = image.data[index + 1];
-
-      const b = image.data[index + 2];
-
-      const luma =
-
-        r * 0.299 +
-
-        g * 0.587 +
-
-        b * 0.114;
-
-      luminanceError += Math.abs(
-
-        luma -
-
-        sample.luma -
-
-        brightnessDifference
-
-      );
-
-      colorError +=
-
-        Math.abs(
-
-          (r - g) - sample.colorA
-
-        ) +
-
-        Math.abs(
-
-          (b - g) - sample.colorB
-
-        );
-
-    }
-
-    luminanceError /= count;
-
-    colorError /= count * 2;
-
-    const error =
-
-      luminanceError * 0.65 +
-
-      colorError * 0.35;
-
-    return clamp(
-
-      1 - error / 100,
-
-      0,
-
-      1
-
-    );
-
-  }
-
-
-  /***********************************************
-   * 10｜搜尋作品的新位置
-   *
-   * 先粗略搜尋，再精細搜尋。
-   ***********************************************/
-
-  function searchTemplate(
-
-    image,
-
-    template,
-
-    x,
-
-    y,
-
-    radius
-
-  ) {
-
-    const centerX = x * image.width;
-
-    const centerY = y * image.height;
-
-    let best = {
-
-      x: centerX,
-
-      y: centerY,
-
-      score: -1,
-
-      rank: -Infinity
-
-    };
-
-    function evaluate(px, py) {
-
-      const score = compareTemplate(
-
-        image,
-
-        template,
-
-        px,
-
-        py
-
-      );
-
-      if (score < 0) return;
-
-      const distance = Math.hypot(
-
-        px - centerX,
-
-        py - centerY
-
-      );
-
-      // 略微偏好接近原位置的結果，
-      // 降低跳到其他相似物件的機率。
-
-      const rank = score -
-
-        distance /
-
-        Math.max(1, radius) * 0.025;
-
-      if (rank > best.rank) {
-
-        best = {
-
-          x: px,
-
-          y: py,
-
-          score,
-
-          rank
-
-        };
-
-      }
-
-    }
-
-    evaluate(centerX, centerY);
-
-    const step = CONFIG.SEARCH_STEP;
-
-    for (
-
-      let dy = -radius;
-
-      dy <= radius;
-
-      dy += step
-
-    ) {
-
-      for (
-
-        let dx = -radius;
-
-        dx <= radius;
-
-        dx += step
-
-      ) {
-
-        evaluate(
-
-          centerX + dx,
-
-          centerY + dy
-
-        );
-
-      }
-
-    }
-
-    if (best.score < 0) return null;
-
-    const fineX = best.x;
-
-    const fineY = best.y;
-
-    for (let dy = -3; dy <= 3; dy++) {
-
-      for (let dx = -3; dx <= 3; dx++) {
-
-        evaluate(
-
-          fineX + dx,
-
-          fineY + dy
-
-        );
-
-      }
-
-    }
-
-    if (
-
-      best.score < CONFIG.MATCH_THRESHOLD
-
-    ) return null;
-
-    return {
-
-      x: best.x / image.width,
-
-      y: best.y / image.height,
-
-      score: best.score
-
-    };
-
-  }
-
-
-  /***********************************************
-   * 11｜整理真實 AI 辨識資料
-   ***********************************************/
-
-  function normalizePredictions(
-
-    result,
-
-    frame
-
-  ) {
+  function normalizePredictions(result, frame) {
 
     const width =
 
@@ -1033,9 +859,7 @@
 
         item.height > 0 &&
 
-        item.confidence >=
-
-          CONFIG.MIN_CONFIDENCE
+        item.confidence >= CONFIG.MIN_CONFIDENCE
 
       )
 
@@ -1045,37 +869,15 @@
 
         y: clamp(item.y / height, 0, 1),
 
-        width: clamp(
+        width: clamp(item.width / width, 0.005, 1),
 
-          item.width / width,
-
-          0.005,
-
-          1
-
-        ),
-
-        height: clamp(
-
-          item.height / height,
-
-          0.005,
-
-          1
-
-        ),
+        height: clamp(item.height / height, 0.005, 1),
 
         confidence: item.confidence
 
       }))
 
-      .sort(
-
-        (a, b) =>
-
-          b.confidence - a.confidence
-
-      )
+      .sort((a, b) => b.confidence - a.confidence)
 
       .slice(0, CONFIG.MAX_TRACKS);
 
@@ -1083,875 +885,14 @@
 
 
   /***********************************************
-   * 12｜保存 AI 作品模板
-   ***********************************************/
-
-  function attachTemplates(
-
-    detections,
-
-    frame,
-
-    currentImage
-
-  ) {
-
-    return detections.map(detection => {
-
-      const template = buildTemplate(
-
-        frame.pixels,
-
-        detection.x,
-
-        detection.y,
-
-        detection.width,
-
-        detection.height
-
-      );
-
-      let currentPosition = null;
-
-      if (template && currentImage) {
-
-        // AI 回傳時積木可能已經移動。
-        // 使用原始請求影像的模板，
-        // 在現在的畫面重新尋找。
-
-        currentPosition = searchTemplate(
-
-          currentImage,
-
-          template,
-
-          detection.x,
-
-          detection.y,
-
-          40
-
-        );
-
-      }
-
-      return {
-
-        ...detection,
-
-        originalX: detection.x,
-
-        originalY: detection.y,
-
-        x: currentPosition
-
-          ? currentPosition.x
-
-          : detection.x,
-
-        y: currentPosition
-
-          ? currentPosition.y
-
-          : detection.y,
-
-        template,
-
-        currentMatched:
-
-          Boolean(currentPosition),
-
-        localConfidence:
-
-          currentPosition?.score || 0
-
-      };
-
-    });
-
-  }
-
-
-  /***********************************************
-   * 13｜只有 AI 能建立新作品
-   ***********************************************/
-
-  function createTrack(detection, now) {
-
-    const track = {
-
-      id: nextId++,
-
-      x: detection.x,
-
-      y: detection.y,
-
-      targetX: detection.x,
-
-      targetY: detection.y,
-
-      width: detection.width,
-
-      height: detection.height,
-
-      targetWidth: detection.width,
-
-      targetHeight: detection.height,
-
-      aiX: detection.originalX,
-
-      aiY: detection.originalY,
-
-      confidence: detection.confidence,
-
-      localConfidence:
-
-        detection.localConfidence,
-
-      template: detection.template,
-
-      alpha: 0,
-
-      speed: 0,
-
-      bornAt: now,
-
-      lastSeen: now,
-
-      lastAISeen: now,
-
-      lastLocalSeen:
-
-        detection.currentMatched ? now : 0,
-
-      localMisses: 0,
-
-      state: "detected",
-
-      visible: true
-
-    };
-
-    tracks.push(track);
-
-    notify("onEnter", {
-
-      id: track.id,
-
-      x: track.x,
-
-      y: track.y,
-
-      width: track.width,
-
-      height: track.height,
-
-      confidence: track.confidence
-
-    });
-
-    return track;
-
-  }
-
-
-  /***********************************************
-   * 14｜多作品位置配對
-   ***********************************************/
-
-  function matchingCost(track, detection) {
-
-    const distance = Math.hypot(
-
-      track.targetX - detection.x,
-
-      track.targetY - detection.y
-
-    );
-
-    const oldDistance = Math.hypot(
-
-      track.aiX - detection.originalX,
-
-      track.aiY - detection.originalY
-
-    );
-
-    const gate = clamp(
-
-      Math.max(
-
-        track.width,
-
-        track.height,
-
-        detection.width,
-
-        detection.height
-
-      ) * 1.5,
-
-      0.10,
-
-      0.28
-
-    );
-
-    const effectiveDistance =
-
-      detection.currentMatched
-
-        ? distance
-
-        : Math.min(
-
-            distance,
-
-            oldDistance + 0.04
-
-          );
-
-    if (effectiveDistance > gate) {
-
-      return Infinity;
-
-    }
-
-    const oldArea =
-
-      track.width * track.height;
-
-    const newArea =
-
-      detection.width * detection.height;
-
-    const areaError = Math.abs(
-
-      Math.log(
-
-        newArea /
-
-        Math.max(0.00001, oldArea)
-
-      )
-
-    );
-
-    return effectiveDistance / gate +
-
-      Math.min(areaError, 2) * 0.2;
-
-  }
-
-
-  /***********************************************
-   * 15｜AI 校正既有作品
-   ***********************************************/
-
-  function correctTrack(
-
-    track,
-
-    detection,
-
-    now
-
-  ) {
-
-    const recentlyTracked =
-
-      track.lastLocalSeen > 0 &&
-
-      now - track.lastLocalSeen < 250;
-
-    track.aiX = detection.originalX;
-
-    track.aiY = detection.originalY;
-
-    track.lastAISeen = now;
-
-    track.confidence = detection.confidence;
-
-    track.lastSeen = now;
-
-    track.targetWidth = detection.width;
-
-    track.targetHeight = detection.height;
-
-    // 有可靠的本機位置時，
-    // 不直接跳回延遲的 AI 座標。
-
-    if (detection.currentMatched) {
-
-      track.targetX = detection.x;
-
-      track.targetY = detection.y;
-
-      track.localConfidence =
-
-        detection.localConfidence;
-
-      track.lastLocalSeen = now;
-
-      track.localMisses = 0;
-
-    } else if (!recentlyTracked) {
-
-      track.targetX = detection.x;
-
-      track.targetY = detection.y;
-
-    }
-
-    // 模板只由 AI 確認的影像更新，
-    // 避免持續學習到手部或背景。
-
-    if (
-
-      detection.template &&
-
-      (
-
-        detection.currentMatched ||
-
-        !track.template
-
-      )
-
-    ) {
-
-      track.template = detection.template;
-
-    }
-
-    track.state = "detected";
-
-  }
-
-
-  /***********************************************
-   * 16｜整合 AI 多作品辨識
-   ***********************************************/
-
-  function reconcile(detections, now) {
-
-    const candidates = [];
-
-    for (const track of tracks) {
-
-      detections.forEach(
-
-        (detection, index) => {
-
-          const cost = matchingCost(
-
-            track,
-
-            detection
-
-          );
-
-          if (Number.isFinite(cost)) {
-
-            candidates.push({
-
-              track,
-
-              index,
-
-              cost
-
-            });
-
-          }
-
-        }
-
-      );
-
-    }
-
-    candidates.sort(
-
-      (a, b) => a.cost - b.cost
-
-    );
-
-    const usedTracks = new Set();
-
-    const usedDetections = new Set();
-
-    for (const candidate of candidates) {
-
-      if (
-
-        usedTracks.has(candidate.track.id) ||
-
-        usedDetections.has(candidate.index)
-
-      ) continue;
-
-      correctTrack(
-
-        candidate.track,
-
-        detections[candidate.index],
-
-        now
-
-      );
-
-      usedTracks.add(candidate.track.id);
-
-      usedDetections.add(candidate.index);
-
-    }
-
-    detections.forEach(
-
-      (detection, index) => {
-
-        if (
-
-          !usedDetections.has(index) &&
-
-          tracks.length < CONFIG.MAX_TRACKS
-
-        ) {
-
-          createTrack(detection, now);
-
-        }
-
-      }
-
-    );
-
-    // AI 暫時沒有辨識到作品，
-    // 不立即刪除本機追蹤。
-
-    for (const track of tracks) {
-
-      if (
-
-        now - track.lastAISeen >
-
-          CONFIG.AI_INTERVAL * 2 &&
-
-        now - track.lastLocalSeen > 250
-
-      ) {
-
-        track.state = "occluded";
-
-      }
-
-    }
-
-  }
-
-
-  /***********************************************
-   * 17｜本機即時追蹤
-   ***********************************************/
-
-  function updateLocalTracking(now) {
-
-    if (
-
-      !running ||
-
-      document.hidden ||
-
-      !video ||
-
-      video.readyState < 2 ||
-
-      now - lastLocal < CONFIG.LOCAL_INTERVAL
-
-    ) return;
-
-    if (video.currentTime === lastVideoTime) {
-
-      return;
-
-    }
-
-    lastVideoTime = video.currentTime;
-
-    lastLocal = now;
-
-    const startedAt = performance.now();
-
-    const image = captureLocalFrame();
-
-    if (!image) return;
-
-    // 已經由 AI 確認的作品，
-    // 才能進行本機追蹤。
-
-    const ordered = [...tracks].sort(
-
-      (a, b) =>
-
-        b.localConfidence -
-
-        a.localConfidence
-
-    );
-
-    const claimedPositions = [];
-
-    for (const track of ordered) {
-
-      if (!track.template) continue;
-
-      if (
-
-        now - track.lastAISeen >
-
-        CONFIG.MAX_AI_AGE
-
-      ) {
-
-        continue;
-
-      }
-
-      const searchRadius = clamp(
-
-        CONFIG.SEARCH_RADIUS +
-
-        Math.min(track.localMisses, 4) * 3,
-
-        20,
-
-        40
-
-      );
-
-      const result = searchTemplate(
-
-        image,
-
-        track.template,
-
-        track.targetX,
-
-        track.targetY,
-
-        searchRadius
-
-      );
-
-      if (!result) {
-
-        track.localMisses++;
-
-        track.localConfidence = 0;
-
-        if (track.localMisses >= 3) {
-
-          track.state = "occluded";
-
-        }
-
-        continue;
-
-      }
-
-      // 避免多個作品同時吸附到
-      // 同一個影像位置。
-
-      const duplicate =
-
-        claimedPositions.some(position => {
-
-          const distance = Math.hypot(
-
-            result.x - position.x,
-
-            result.y - position.y
-
-          );
-
-          return distance < Math.max(
-
-            0.015,
-
-            Math.min(
-
-              track.width,
-
-              position.width
-
-            ) * 0.30
-
-          );
-
-        });
-
-      if (duplicate) {
-
-        track.localMisses++;
-
-        track.state = "occluded";
-
-        continue;
-
-      }
-
-      track.targetX = result.x;
-
-      track.targetY = result.y;
-
-      track.localConfidence = result.score;
-
-      track.lastLocalSeen = now;
-
-      track.lastSeen = now;
-
-      track.localMisses = 0;
-
-      track.state = "detected";
-
-      claimedPositions.push({
-
-        x: result.x,
-
-        y: result.y,
-
-        width: track.width
-
-      });
-
-    }
-
-    localCost = Math.round(
-
-      performance.now() - startedAt
-
-    );
-
-    localFrames++;
-
-    if (!fpsStartedAt) {
-
-      fpsStartedAt = now;
-
-    }
-
-    const elapsed = now - fpsStartedAt;
-
-    if (elapsed >= 1000) {
-
-      localFPS = Math.round(
-
-        localFrames * 1000 / elapsed
-
-      );
-
-      localFrames = 0;
-
-      fpsStartedAt = now;
-
-    }
-
-  }
-
-
-  /***********************************************
-   * 18｜每一畫格更新視覺位置
-   ***********************************************/
-
-  function update(now = performance.now()) {
-
-    if (!running) return [];
-
-    const dt = lastUpdate
-
-      ? clamp(
-
-          (now - lastUpdate) / 1000,
-
-          0.001,
-
-          0.1
-
-        )
-
-      : 1 / 60;
-
-    lastUpdate = now;
-
-    updateLocalTracking(now);
-
-    const smoothing =
-
-      1 - Math.exp(
-
-        -CONFIG.SMOOTHING * dt
-
-      );
-
-    const remaining = [];
-
-    for (const track of tracks) {
-
-      const missingTime =
-
-        now - track.lastSeen;
-
-      const aiAge =
-
-        now - track.lastAISeen;
-
-      const fadeAge = Math.max(
-
-        missingTime - CONFIG.HOLD_TIME,
-
-        aiAge - CONFIG.MAX_AI_AGE
-
-      );
-
-      if (fadeAge >= CONFIG.FADE_TIME) {
-
-        notify("onExit", {
-
-          id: track.id,
-
-          x: track.x,
-
-          y: track.y
-
-        });
-
-        continue;
-
-      }
-
-      if (fadeAge > 0) {
-
-        track.state = "fading";
-
-        track.alpha = clamp(
-
-          1 - fadeAge / CONFIG.FADE_TIME,
-
-          0,
-
-          1
-
-        );
-
-      } else {
-
-        track.alpha = lerp(
-
-          track.alpha,
-
-          1,
-
-          smoothing
-
-        );
-
-      }
-
-      const oldX = track.x;
-
-      const oldY = track.y;
-
-      // 本機位置更新後，
-      // 圓圈直接朝新位置移動。
-
-      if (track.state === "detected") {
-
-        track.x = lerp(
-
-          track.x,
-
-          track.targetX,
-
-          smoothing
-
-        );
-
-        track.y = lerp(
-
-          track.y,
-
-          track.targetY,
-
-          smoothing
-
-        );
-
-      }
-
-      track.width = lerp(
-
-        track.width,
-
-        track.targetWidth,
-
-        smoothing
-
-      );
-
-      track.height = lerp(
-
-        track.height,
-
-        track.targetHeight,
-
-        smoothing
-
-      );
-
-      const speed = Math.hypot(
-
-        track.x - oldX,
-
-        track.y - oldY
-
-      ) / dt;
-
-      track.speed = lerp(
-
-        track.speed,
-
-        speed,
-
-        1 - Math.exp(-12 * dt)
-
-      );
-
-      remaining.push(track);
-
-    }
-
-    tracks = remaining;
-
-    return getTracks();
-
-  }
-
-
-  /***********************************************
-   * 19｜AI 辨識排程
+   * 14｜AI 辨識排程
    ***********************************************/
 
   function schedule(delay) {
 
     clearTimeout(timer);
 
-    if (!running || document.hidden) {
-
-      return;
-
-    }
+    if (!running || document.hidden) return;
 
     timer = setTimeout(
 
@@ -1965,26 +906,22 @@
 
 
   /***********************************************
-   * 20｜真實 Roboflow AI 辨識
+   * 15｜真實 Roboflow AI
    ***********************************************/
 
   async function detectFrame() {
 
-    if (!running || document.hidden) {
-
-      return;
-
-    }
+    if (!running || document.hidden) return;
 
     if (inFlight) {
 
-      schedule(300);
+      schedule(200);
 
       return;
 
     }
 
-    if (!hasAuthorization()) {
+    if (!authorized()) {
 
       stop("auth-required");
 
@@ -1998,7 +935,7 @@
 
     if (AI.getStatus().busy) {
 
-      schedule(400);
+      schedule(300);
 
       return;
 
@@ -2012,11 +949,21 @@
 
     }
 
+    if (workerBusy) {
+
+      schedule(25);
+
+      return;
+
+    }
+
     const session = generation;
 
-    let nextDelay = CONFIG.AI_INTERVAL;
+    const activeWorker = worker;
 
     const startedAt = performance.now();
+
+    let nextDelay = CONFIG.AI_INTERVAL;
 
     inFlight = true;
 
@@ -2026,23 +973,21 @@
 
       if (!frame) {
 
-        nextDelay = 300;
+        nextDelay = 50;
 
         return;
 
       }
 
-      const result = await AI.detect(
-
-        frame.image
-
-      );
+      const result = await AI.detect(frame.image);
 
       if (
 
+        !running ||
+
         session !== generation ||
 
-        !running
+        activeWorker !== worker
 
       ) return;
 
@@ -2058,13 +1003,9 @@
 
       if (result.limitReached) {
 
-        usageToday =
+        usageToday = result.usageToday ?? usageToday;
 
-          result.usageToday ?? usageToday;
-
-        dailyLimit =
-
-          result.dailyLimit ?? dailyLimit;
+        dailyLimit = result.dailyLimit ?? dailyLimit;
 
         stop("limit");
 
@@ -2088,9 +1029,7 @@
 
         result.provider !== "Roboflow" ||
 
-        result.modelVersion !==
-
-          CONFIG.MODEL_VERSION ||
+        result.modelVersion !== CONFIG.MODEL_VERSION ||
 
         !Array.isArray(result.predictions)
 
@@ -2098,9 +1037,7 @@
 
         throw new Error(
 
-          result.message ||
-
-          "AI 回傳資料異常"
+          result.message || "AI 回傳資料異常"
 
         );
 
@@ -2112,49 +1049,33 @@
 
       );
 
-      apiLatency = Number(
+      apiLatency = Number(result.elapsedMs || 0);
 
-        result.elapsedMs || 0
+      usageToday = result.usageToday ?? usageToday;
 
-      );
+      dailyLimit = result.dailyLimit ?? dailyLimit;
 
-      usageToday =
+      const detections = normalizePredictions(
 
-        result.usageToday ?? usageToday;
+        result,
 
-      dailyLimit =
-
-        result.dailyLimit ?? dailyLimit;
-
-      const detections =
-
-        normalizePredictions(
-
-          result,
-
-          frame
-
-        );
-
-      const currentImage =
-
-        captureLocalFrame();
-
-      const prepared = attachTemplates(
-
-        detections,
-
-        frame,
-
-        currentImage
+        frame
 
       );
 
-      const now = performance.now();
+      worker.postMessage({
 
-      reconcile(prepared, now);
+        type: "detections",
 
-      lastSuccess = now;
+        generation,
+
+        frameId: frame.id,
+
+        detections
+
+      });
+
+      lastSuccess = performance.now();
 
       errorCount = 0;
 
@@ -2162,11 +1083,11 @@
 
         "running",
 
-        "AI 混合追蹤 · " +
+        "AI 光流追蹤 · " +
 
-        tracks.length +
+        tracks.size +
 
-        " 個作品 · 本機 " +
+        " 個作品 · " +
 
         localFPS +
 
@@ -2206,9 +1127,9 @@
 
       if (
 
-        session !== generation ||
+        !running ||
 
-        !running
+        session !== generation
 
       ) return;
 
@@ -2218,9 +1139,7 @@
 
         "retrying",
 
-        "AI 暫時中斷：" +
-
-        error.message
+        "AI 暫時中斷：" + error.message
 
       );
 
@@ -2270,7 +1189,120 @@
 
 
   /***********************************************
-   * 21｜啟動混合追蹤
+   * 16｜動畫畫格更新
+   *
+   * 主執行緒不進行特徵點搜尋
+   ***********************************************/
+
+  function update(now = performance.now()) {
+
+    if (!running) return [];
+
+    const dt = lastUpdate
+
+      ? clamp((now - lastUpdate) / 1000, 0.001, 0.1)
+
+      : 1 / 60;
+
+    lastUpdate = now;
+
+    submitLocalFrame(now);
+
+    const smoothing =
+
+      1 - Math.exp(-CONFIG.SMOOTHING * dt);
+
+    for (const [id, track] of tracks) {
+
+      if (track.removedAt) {
+
+        track.alpha = clamp(
+
+          1 -
+
+          (now - track.removedAt) /
+
+            CONFIG.FADE_TIME,
+
+          0,
+
+          1
+
+        );
+
+        if (track.alpha <= 0) {
+
+          tracks.delete(id);
+
+          notify("onExit", {
+
+            id,
+
+            x: track.x,
+
+            y: track.y
+
+          });
+
+          continue;
+
+        }
+
+      } else {
+
+        track.alpha +=
+
+          (1 - track.alpha) * smoothing;
+
+      }
+
+      if (track.state === "detected") {
+
+        track.x +=
+
+          (track.targetX - track.x) * smoothing;
+
+        track.y +=
+
+          (track.targetY - track.y) * smoothing;
+
+      }
+
+      track.width +=
+
+        (track.targetWidth - track.width) *
+
+        smoothing;
+
+      track.height +=
+
+        (track.targetHeight - track.height) *
+
+        smoothing;
+
+      const targetSpeed =
+
+        track.state === "detected"
+
+          ? track.targetSpeed
+
+          : 0;
+
+      track.speed +=
+
+        (targetSpeed - track.speed) *
+
+        (1 - Math.exp(-18 * dt));
+
+    }
+
+    return getTracks();
+
+  }
+
+
+  /***********************************************
+   * 17｜啟動追蹤
    ***********************************************/
 
   function start(videoElement, options = {}) {
@@ -2285,21 +1317,13 @@
 
     ) {
 
-      throw new Error(
-
-        "找不到有效的攝影機影像"
-
-      );
+      throw new Error("找不到有效攝影機");
 
     }
 
-    if (!hasAuthorization()) {
+    if (!authorized()) {
 
-      throw new Error(
-
-        "請先啟用 AI 授權"
-
-      );
+      throw new Error("請先啟用 AI 授權");
 
     }
 
@@ -2309,9 +1333,13 @@
 
     generation++;
 
-    tracks = [];
-
     running = true;
+
+    frameId = 0;
+
+    lastSubmittedFrame = 0;
+
+    lastWorkerFrame = 0;
 
     lastUpdate = 0;
 
@@ -2329,29 +1357,49 @@
 
     fpsStartedAt = 0;
 
+    workerLatency = 0;
+
     errorCount = 0;
 
-    prepareCanvas();
+    clearTracks();
 
-    setState(
+    try {
 
-      "starting",
+      prepareCanvas();
 
-      "正在啟動 AI 混合追蹤"
+      if (!worker) {
 
-    );
+        createWorker();
 
-    schedule(0);
+      }
 
-    return true;
+      setState(
+
+        "starting",
+
+        "正在啟動多物件背景追蹤"
+
+      );
+
+      schedule(0);
+
+      return true;
+
+    } catch (error) {
+
+      stop("error");
+
+      throw error;
+
+    }
 
   }
 
 
   /***********************************************
-   * 22｜停止追蹤
+   * 18｜停止追蹤
    *
-   * 不登出 AI。
+   * 不清除 AI 授權
    ***********************************************/
 
   function stop(reason = "stopped") {
@@ -2364,9 +1412,21 @@
 
     timer = null;
 
-    tracks = [];
+    if (worker) {
+
+      worker.terminate();
+
+      worker = null;
+
+    }
+
+    workerBusy = false;
+
+    workerStartedAt = 0;
 
     video = null;
+
+    clearTracks();
 
     lastUpdate = 0;
 
@@ -2380,17 +1440,11 @@
 
       stopped: "即時追蹤已停止",
 
-      "auth-required":
+      "auth-required": "請輸入管理員密碼",
 
-        "請輸入管理員密碼",
+      limit: "已達今日 AI 辨識上限",
 
-      limit:
-
-        "已達今日 AI 辨識上限",
-
-      error:
-
-        "AI 追蹤已暫停"
+      error: "背景追蹤已暫停"
 
     };
 
@@ -2398,9 +1452,7 @@
 
       reason,
 
-      messages[reason] ||
-
-      "即時追蹤已停止"
+      messages[reason] || messages.stopped
 
     );
 
@@ -2408,14 +1460,12 @@
 
 
   /***********************************************
-   * 23｜公開作品資料
-   *
-   * 保持與 spatial-world.js V1.0 相容。
+   * 19｜公開追蹤資料
    ***********************************************/
 
   function getTracks() {
 
-    return tracks.map(track => ({
+    return Array.from(tracks.values()).map(track => ({
 
       id: track.id,
 
@@ -2435,6 +1485,8 @@
 
       localConfidence: track.localConfidence,
 
+      featureCount: track.featureCount,
+
       alpha: track.alpha,
 
       visible: track.visible,
@@ -2449,7 +1501,7 @@
 
 
   /***********************************************
-   * 24｜轉換成畫面像素座標
+   * 20｜相容原本世界座標
    ***********************************************/
 
   function getPixelTracks(width, height) {
@@ -2466,9 +1518,7 @@
 
       height: track.height * height,
 
-      area:
-
-        track.area * width * height,
+      area: track.area * width * height,
 
       speed:
 
@@ -2480,17 +1530,9 @@
 
       rect: {
 
-        x:
+        x: (track.x - track.width / 2) * width,
 
-          (track.x -
-
-           track.width / 2) * width,
-
-        y:
-
-          (track.y -
-
-           track.height / 2) * height,
+        y: (track.y - track.height / 2) * height,
 
         width: track.width * width,
 
@@ -2504,7 +1546,7 @@
 
 
   /***********************************************
-   * 25｜系統效能資訊
+   * 21｜系統診斷
    ***********************************************/
 
   function getStatus() {
@@ -2513,17 +1555,23 @@
 
       version: CONFIG.VERSION,
 
-      mode: "ai-hybrid-tracking",
+      mode: "worker-feature-motion",
 
       running,
 
       inFlight,
 
+      workerBusy,
+
+      workerActive: Boolean(worker),
+
       state,
 
       message,
 
-      trackCount: tracks.length,
+      trackCount: tracks.size,
+
+      featureCount,
 
       latency,
 
@@ -2533,17 +1581,19 @@
 
       localCost,
 
+      workerLatency,
+
+      lastSubmittedFrame,
+
+      lastWorkerFrame,
+
       localWidth,
 
       localHeight,
 
-      cameraWidth:
+      cameraWidth: video?.videoWidth || 0,
 
-        video?.videoWidth || 0,
-
-      cameraHeight:
-
-        video?.videoHeight || 0,
+      cameraHeight: video?.videoHeight || 0,
 
       lastSuccess,
 
@@ -2559,7 +1609,7 @@
 
 
   /***********************************************
-   * 26｜背景分頁管理
+   * 22｜背景分頁管理
    ***********************************************/
 
   document.addEventListener(
@@ -2574,17 +1624,37 @@
 
         timer = null;
 
-      } else if (running) {
+        return;
 
-        tracks = [];
+      }
+
+      if (running) {
+
+        generation++;
+
+        frameId = 0;
+
+        lastSubmittedFrame = 0;
+
+        lastWorkerFrame = 0;
 
         lastLocal = 0;
 
         lastVideoTime = -1;
 
-        generation++;
+        clearTracks();
 
-        schedule(0);
+        try {
+
+          createWorker();
+
+          schedule(0);
+
+        } catch (error) {
+
+          workerFailed(error);
+
+        }
 
       }
 
@@ -2594,14 +1664,14 @@
 
 
   /***********************************************
-   * 27｜AI 授權失效
+   * 23｜授權狀態
    ***********************************************/
 
   window.addEventListener(
 
     "mindspace:spatial-ai-auth-changed",
 
-    function (event) {
+    function(event) {
 
       if (
 
@@ -2623,7 +1693,7 @@
 
 
   /***********************************************
-   * 28｜離開頁面
+   * 24｜離開頁面
    ***********************************************/
 
   window.addEventListener(
@@ -2640,7 +1710,7 @@
 
 
   /***********************************************
-   * 29｜公開模組
+   * 25｜公開模組
    ***********************************************/
 
   window.MindspaceSpatialTracker = {
@@ -2663,9 +1733,7 @@
 
   console.log(
 
-    "Mindspace Spatial Tracker V2.0",
-
-    "AI Hybrid Tracking Ready"
+    "Mindspace Spatial Tracker V3.0 Ready"
 
   );
 
