@@ -14,13 +14,13 @@
 
   const CONFIG = {
 
-    VERSION: "3.1.0",
+    VERSION: "3.2.0",
 
     MODEL_VERSION: 3,
 
     WORKER_URL:
 
-      "./spatial-tracking-worker.js?v=3.1.0",
+      "./spatial-tracking-worker.js?v=3.2.0",
 
     AI_INTERVAL: 1200,
 
@@ -38,7 +38,13 @@
 
     SMOOTHING: 35,
 
-    FADE_TIME: 500,
+    FADE_TIME: 650,
+
+OCCLUSION_GRACE: 650,
+
+OCCLUSION_FADE: 900,
+
+RECOVERY_SMOOTHING: 40,
 
     MAX_ERRORS: 5,
 
@@ -477,6 +483,7 @@
           bornAt: now,
 
           removedAt: 0,
+          lastReliableAt: now,
 
           confidence: item.confidence,
 
@@ -526,9 +533,15 @@
 
       track.featureCount = item.featureCount;
 
-      track.state = item.state;
+    track.state = item.state;
 
-      track.removedAt = 0;
+track.removedAt = 0;
+
+if (item.state === "detected") {
+
+  track.lastReliableAt = now;
+
+}
 
     }
 
@@ -1222,111 +1235,203 @@
    * 主執行緒不進行特徵點搜尋
    ***********************************************/
 
-  function update(now = performance.now()) {
+  
+/***********************************************
+ * 16｜動畫畫格更新 V3.2
+ ***********************************************/
 
-    if (!running) return [];
+function update(now = performance.now()) {
 
-    const dt = lastUpdate
+  if (!running) return [];
 
-      ? clamp((now - lastUpdate) / 1000, 0.001, 0.1)
+  const dt = lastUpdate
 
-      : 1 / 60;
+    ? clamp(
 
-    lastUpdate = now;
+        (now - lastUpdate) / 1000,
 
-    submitLocalFrame(now);
+        0.001,
 
-    const smoothing =
+        0.1
 
-      1 - Math.exp(-CONFIG.SMOOTHING * dt);
+      )
 
-    for (const [id, track] of tracks) {
+    : 1 / 60;
 
-      if (track.removedAt) {
+  lastUpdate = now;
 
-        track.alpha = clamp(
+  submitLocalFrame(now);
+
+  const smoothing =
+
+    1 - Math.exp(
+
+      -CONFIG.SMOOTHING * dt
+
+    );
+
+  const recoverySmoothing =
+
+    1 - Math.exp(
+
+      -CONFIG.RECOVERY_SMOOTHING * dt
+
+    );
+
+  for (const [id, track] of tracks) {
+
+    // 01｜作品真正移除
+
+    if (track.removedAt) {
+
+      track.alpha = Math.min(
+
+        track.alpha,
+
+        clamp(
 
           1 -
 
           (now - track.removedAt) /
 
-            CONFIG.FADE_TIME,
+          CONFIG.FADE_TIME,
 
           0,
 
           1
 
-        );
+        )
 
-        if (track.alpha <= 0) {
+      );
 
-          tracks.delete(id);
+      if (track.alpha <= 0) {
 
-          notify("onExit", {
+        tracks.delete(id);
 
-            id,
+        notify("onExit", {
 
-            x: track.x,
+          id,
 
-            y: track.y
+          x: track.x,
 
-          });
+          y: track.y
 
-          continue;
+        });
 
-        }
-
-      } else {
-
-        track.alpha +=
-
-          (1 - track.alpha) * smoothing;
+        continue;
 
       }
-
-      if (track.state === "detected") {
-
-        track.x +=
-
-          (track.targetX - track.x) * smoothing;
-
-        track.y +=
-
-          (track.targetY - track.y) * smoothing;
-
-      }
-
-      track.width +=
-
-        (track.targetWidth - track.width) *
-
-        smoothing;
-
-      track.height +=
-
-        (track.targetHeight - track.height) *
-
-        smoothing;
-
-      const targetSpeed =
-
-        track.state === "detected"
-
-          ? track.targetSpeed
-
-          : 0;
-
-      track.speed +=
-
-        (targetSpeed - track.speed) *
-
-        (1 - Math.exp(-18 * dt));
 
     }
 
-    return getTracks();
+    // 02｜正常追蹤
+
+    else if (track.state === "detected") {
+
+      track.alpha +=
+
+        (1 - track.alpha) *
+
+        recoverySmoothing;
+
+    }
+
+    // 03｜短暫失去追蹤
+
+    else if (track.state === "occluded") {
+
+      const lostTime =
+
+        now - (track.lastReliableAt || now);
+
+      const targetAlpha =
+
+        lostTime <= CONFIG.OCCLUSION_GRACE
+
+          ? 1
+
+          : clamp(
+
+              1 -
+
+              (
+
+                lostTime -
+
+                CONFIG.OCCLUSION_GRACE
+
+              ) /
+
+              CONFIG.OCCLUSION_FADE,
+
+              0,
+
+              1
+
+            );
+
+      track.alpha +=
+
+        (targetAlpha - track.alpha) *
+
+        smoothing;
+
+    }
+
+    // 04｜正常位置更新
+
+    if (track.state === "detected") {
+
+      track.x +=
+
+        (track.targetX - track.x) *
+
+        smoothing;
+
+      track.y +=
+
+        (track.targetY - track.y) *
+
+        smoothing;
+
+    }
+
+    // 05｜平滑尺寸更新
+
+    track.width +=
+
+      (track.targetWidth - track.width) *
+
+      smoothing;
+
+    track.height +=
+
+      (track.targetHeight - track.height) *
+
+      smoothing;
+
+    // 06｜速度更新
+
+    const targetSpeed =
+
+      track.state === "detected"
+
+        ? track.targetSpeed
+
+        : 0;
+
+    track.speed +=
+
+      (targetSpeed - track.speed) *
+
+      (1 - Math.exp(-18 * dt));
 
   }
+
+  return getTracks();
+
+}
+
 
 
   /***********************************************
@@ -1773,7 +1878,7 @@ latency,
 
   console.log(
 
-    "Mindspace Spatial Tracker V3.0 Ready"
+    "Mindspace Spatial Tracker V3.2 Ready"
 
   );
 
