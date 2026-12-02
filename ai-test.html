@@ -1,0 +1,536 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport"
+      content="width=device-width,initial-scale=1">
+
+<title>Mindspace AI Test</title>
+
+<style>
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 24px;
+  background: #101820;
+  color: #ffffff;
+  font-family: Arial, sans-serif;
+}
+
+main {
+  max-width: 900px;
+  margin: auto;
+}
+
+h1 {
+  color: #f5dba7;
+  letter-spacing: 2px;
+}
+
+input, button {
+  padding: 13px;
+  border-radius: 10px;
+  margin: 5px 0;
+  font-size: 16px;
+}
+
+input {
+  max-width: 100%;
+}
+
+button {
+  border: 0;
+  background: #e8c98d;
+  color: #25332d;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+button:disabled {
+  opacity: 0.4;
+}
+
+#status {
+  padding: 15px;
+  background: #1c2b34;
+  border-radius: 12px;
+  margin: 15px 0;
+  color: #a6e4c5;
+}
+
+video {
+  width: 100%;
+  border-radius: 12px;
+  background: #000;
+}
+
+canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+
+pre {
+  padding: 16px;
+  background: #1c2b34;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<main>
+
+<h1>MINDSPACE AI</h1>
+
+<p>Roboflow V3 真實積木辨識測試</p>
+
+<input
+  id="password"
+  type="password"
+  placeholder="管理員存取密碼"
+  autocomplete="off">
+
+<button id="connect">
+  啟用 AI
+</button>
+
+<button id="start" disabled>
+  開啟後置鏡頭
+</button>
+
+<button id="detect" disabled>
+  測試積木辨識
+</button>
+
+<button id="stop">
+  停止鏡頭及 AI
+</button>
+
+<div id="status">
+  等待 AI Bridge 連線
+</div>
+
+<video id="video"
+       autoplay
+       muted
+       playsinline>
+</video>
+
+<h3>AI 辨識結果</h3>
+
+<canvas id="result"></canvas>
+
+<pre id="json">尚未取得辨識資料</pre>
+
+</main>
+
+<script src="./spatial-ai.js?v=2.0.0"></script>
+
+<script>
+
+"use strict";
+
+const $ = id => document.getElementById(id);
+
+const AI = window.MindspaceSpatialAI;
+
+const video = $("video");
+
+const canvas = $("result");
+
+const ctx = canvas.getContext("2d");
+
+let stream = null;
+
+let session = 0;
+
+const capture = document.createElement("canvas");
+
+const captureCtx = capture.getContext("2d");
+
+
+function status(message) {
+
+  $("status").textContent = message;
+
+}
+
+
+/*************************************************
+ * 連線測試
+ *************************************************/
+
+AI.waitReady()
+
+  .then(() => {
+
+    status("GAS Bridge 連線成功，請輸入密碼");
+
+  })
+
+  .catch(error => {
+
+    status(error.message);
+
+  });
+
+
+$("connect").onclick = async function () {
+
+  const currentSession = session;
+
+  this.disabled = true;
+
+  const inputPassword = $("password").value;
+
+  $("password").value = "";
+
+  try {
+
+    status("正在驗證管理員權限...");
+
+    const result = await AI.authorize(
+      inputPassword
+    );
+
+    if (currentSession !== session) {
+
+      AI.logout();
+
+      return;
+
+    }
+
+    $("json").textContent =
+      JSON.stringify(result, null, 2);
+
+    $("start").disabled = false;
+
+    $("detect").disabled = !stream;
+
+    status("AI 啟用成功：Roboflow V3");
+
+  } catch (error) {
+
+    status("AI 連線失敗：" + error.message);
+
+  } finally {
+
+    this.disabled = false;
+
+  }
+
+};
+
+
+/*************************************************
+ * 開啟後置鏡頭
+ *************************************************/
+
+$("start").onclick = async function () {
+
+  const currentSession = session;
+
+  this.disabled = true;
+
+  try {
+
+    if (!AI.getStatus().authorized) {
+
+      throw new Error("請先啟用 AI");
+
+    }
+
+    if (stream) {
+
+      stream.getTracks().forEach(
+        track => track.stop()
+      );
+
+    }
+
+    const newStream =
+      await navigator.mediaDevices.getUserMedia({
+
+        video: {
+
+          facingMode: {
+
+            ideal: "environment"
+
+          },
+
+          width: {
+
+            ideal: 1280
+
+          },
+
+          height: {
+
+            ideal: 720
+
+          }
+
+        },
+
+        audio: false
+
+      });
+
+    if (currentSession !== session) {
+
+      newStream.getTracks().forEach(
+        track => track.stop()
+      );
+
+      return;
+
+    }
+
+    stream = newStream;
+
+    video.srcObject = stream;
+
+    await video.play();
+
+    if (currentSession !== session) return;
+
+    $("detect").disabled = false;
+
+    status("鏡頭已開啟，請放入 Plus-Plus 積木");
+
+  } catch (error) {
+
+    if (currentSession !== session) return;
+
+    status("鏡頭失敗：" + error.message);
+
+    this.disabled = !AI.getStatus().authorized;
+
+  }
+
+};
+
+
+/*************************************************
+ * 真實影像辨識
+ *************************************************/
+
+$("detect").onclick = async function () {
+
+  if (!video.videoWidth || !stream) return;
+
+  const currentSession = session;
+
+  this.disabled = true;
+
+  try {
+
+    status("Roboflow 正在辨識積木...");
+
+    capture.width = 640;
+
+    capture.height = Math.max(
+      1,
+      Math.round(
+        640 * video.videoHeight /
+        video.videoWidth
+      )
+    );
+
+    captureCtx.drawImage(
+      video,
+      0,
+      0,
+      capture.width,
+      capture.height
+    );
+
+    canvas.width = capture.width;
+
+    canvas.height = capture.height;
+
+    ctx.drawImage(capture, 0, 0);
+
+    const jpeg = capture.toDataURL(
+      "image/jpeg",
+      0.8
+    );
+
+    const result = await AI.detect(jpeg);
+
+    if (currentSession !== session) return;
+
+    $("json").textContent =
+      JSON.stringify(result, null, 2);
+
+    if (!result.success) {
+
+      throw new Error(
+        result.message || "請稍後再試"
+      );
+
+    }
+
+    const sourceWidth =
+      result.imageWidth > 0
+        ? result.imageWidth
+        : canvas.width;
+
+    const sourceHeight =
+      result.imageHeight > 0
+        ? result.imageHeight
+        : canvas.height;
+
+    const sx = canvas.width / sourceWidth;
+
+    const sy = canvas.height / sourceHeight;
+
+    ctx.strokeStyle = "#75ffc0";
+
+    ctx.fillStyle = "#75ffc0";
+
+    ctx.lineWidth = 2;
+
+    ctx.font = "14px Arial";
+
+    for (const item of result.predictions) {
+
+      const x =
+        (item.x - item.width / 2) * sx;
+
+      const y =
+        (item.y - item.height / 2) * sy;
+
+      ctx.strokeRect(
+
+        x,
+
+        y,
+
+        item.width * sx,
+
+        item.height * sy
+
+      );
+
+      ctx.fillText(
+
+        "Plus-Plus " +
+
+        Math.round(item.confidence * 100) +
+
+        "%",
+
+        x,
+
+        Math.max(15, y - 6)
+
+      );
+
+    }
+
+    const info = AI.getStatus();
+
+    status(
+
+      "辨識完成：" +
+
+      result.predictions.length +
+
+      " 個作品｜API " +
+
+      info.lastApiLatency +
+
+      " ms｜總延遲 " +
+
+      info.lastLatency +
+
+      " ms"
+
+    );
+
+  } catch (error) {
+
+    if (currentSession === session) {
+
+      status("辨識失敗：" + error.message);
+
+    }
+
+  } finally {
+
+    if (currentSession === session) {
+
+      this.disabled =
+
+        !stream ||
+
+        !AI.getStatus().authorized;
+
+    }
+
+  }
+
+};
+
+
+/*************************************************
+ * 停止所有功能
+ *************************************************/
+
+function stopAll() {
+
+  session++;
+
+  if (stream) {
+
+    stream.getTracks().forEach(
+      track => track.stop()
+    );
+
+    stream = null;
+
+  }
+
+  video.srcObject = null;
+
+  AI.logout();
+
+  $("password").value = "";
+
+  $("start").disabled = true;
+
+  $("detect").disabled = true;
+
+  status("鏡頭與 AI 已停止");
+
+}
+
+
+$("stop").onclick = stopAll;
+
+window.addEventListener(
+  "pagehide",
+  stopAll
+);
+
+</script>
+
+</body>
+</html>
