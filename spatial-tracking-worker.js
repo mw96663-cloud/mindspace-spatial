@@ -1,0 +1,1342 @@
+
+/*************************************************
+ * Mindspace Spatial Tracking Worker V3.0
+ *
+ * Sparse Feature Motion Tracking
+ *
+ * 原生 JavaScript
+ * 不依賴 OpenCV.js
+ * 多物件獨立特徵追蹤
+ * 多尺度影像搜尋
+ * 延遲 AI 影格補償
+ *************************************************/
+
+"use strict";
+
+const CONFIG = {
+
+  MAX_POINTS: 16,
+
+  MIN_POINTS: 3,
+
+  PATCH_RADIUS: 2,
+
+  SEARCH_RADIUS: 5,
+
+  MAX_HISTORY: 100,
+
+  MAX_HISTORY_AGE: 8000,
+
+  MAX_TRACKS: 16,
+
+  MAX_PATCH_ERROR: 26,
+
+  MAX_AI_AGE: 7000,
+
+  HOLD_TIME: 2200
+
+};
+
+let tracks = [];
+
+let history = [];
+
+let previous = null;
+
+let nextId = 1;
+
+let generation = 0;
+
+
+/*************************************************
+ * 01｜基本工具
+ *************************************************/
+
+function clamp(v, min, max) {
+
+  return Math.max(min, Math.min(max, v));
+
+}
+
+function median(values) {
+
+  if (!values.length) return 0;
+
+  const sorted = [...values].sort((a, b) => a - b);
+
+  const mid = Math.floor(sorted.length / 2);
+
+  return sorted.length % 2
+
+    ? sorted[mid]
+
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+
+}
+
+
+/*************************************************
+ * 02｜建立灰階影像
+ *************************************************/
+
+function createGray(data, width, height) {
+
+  const gray = new Uint8Array(width * height);
+
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+
+    gray[i] = (
+
+      data[j] * 77 +
+
+      data[j + 1] * 150 +
+
+      data[j + 2] * 29
+
+    ) >> 8;
+
+  }
+
+  return {
+
+    data: gray,
+
+    width,
+
+    height
+
+  };
+
+}
+
+
+/*************************************************
+ * 03｜建立多尺度影像
+ *************************************************/
+
+function downsample(image) {
+
+  const width = Math.floor(image.width / 2);
+
+  const height = Math.floor(image.height / 2);
+
+  const data = new Uint8Array(width * height);
+
+  for (let y = 0; y < height; y++) {
+
+    for (let x = 0; x < width; x++) {
+
+      const index =
+
+        y * 2 * image.width + x * 2;
+
+      data[y * width + x] = (
+
+        image.data[index] +
+
+        image.data[index + 1] +
+
+        image.data[index + image.width] +
+
+        image.data[index + image.width + 1]
+
+      ) >> 2;
+
+    }
+
+  }
+
+  return {
+
+    data,
+
+    width,
+
+    height
+
+  };
+
+}
+
+function makeFrame(message) {
+
+  const rgba = new Uint8ClampedArray(
+
+    message.buffer
+
+  );
+
+  const base = createGray(
+
+    rgba,
+
+    message.width,
+
+    message.height
+
+  );
+
+  const half = downsample(base);
+
+  const quarter = downsample(half);
+
+  return {
+
+    id: message.frameId,
+
+    time: message.time,
+
+    width: message.width,
+
+    height: message.height,
+
+    levels: [base, half, quarter]
+
+  };
+
+}
+
+
+/*************************************************
+ * 04｜影像範圍檢查
+ *************************************************/
+
+function inside(image, x, y, margin = 3) {
+
+  return (
+
+    x >= margin &&
+
+    y >= margin &&
+
+    x < image.width - margin &&
+
+    y < image.height - margin
+
+  );
+
+}
+
+
+/*************************************************
+ * 05｜尋找作品內部特徵點
+ *
+ * 使用局部梯度與角點強度
+ *************************************************/
+
+function findFeatures(frame, box) {
+
+  const image = frame.levels[0];
+
+  const data = image.data;
+
+  const w = image.width;
+
+  const h = image.height;
+
+  const left = Math.max(
+
+    5,
+
+    Math.floor(box.x - box.width * 0.40)
+
+  );
+
+  const right = Math.min(
+
+    w - 6,
+
+    Math.ceil(box.x + box.width * 0.40)
+
+  );
+
+  const top = Math.max(
+
+    5,
+
+    Math.floor(box.y - box.height * 0.40)
+
+  );
+
+  const bottom = Math.min(
+
+    h - 6,
+
+    Math.ceil(box.y + box.height * 0.40)
+
+  );
+
+  const candidates = [];
+
+  for (let y = top; y <= bottom; y += 2) {
+
+    for (let x = left; x <= right; x += 2) {
+
+      let xx = 0;
+
+      let yy = 0;
+
+      let xy = 0;
+
+      for (let dy = -1; dy <= 1; dy++) {
+
+        for (let dx = -1; dx <= 1; dx++) {
+
+          const i = (y + dy) * w + x + dx;
+
+          const gx =
+
+            data[i + 1] - data[i - 1];
+
+          const gy =
+
+            data[i + w] - data[i - w];
+
+          xx += gx * gx;
+
+          yy += gy * gy;
+
+          xy += gx * gy;
+
+        }
+
+      }
+
+      const trace = xx + yy;
+
+      const determinant = xx * yy - xy * xy;
+
+      const score = (
+
+        trace -
+
+        Math.sqrt(
+
+          Math.max(
+
+            0,
+
+            trace * trace - 4 * determinant
+
+          )
+
+        )
+
+      ) / 2;
+
+      if (score > 120) {
+
+        candidates.push({
+
+          x,
+
+          y,
+
+          score
+
+        });
+
+      }
+
+    }
+
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  const points = [];
+
+  const spacing = clamp(
+
+    Math.min(box.width, box.height) * 0.13,
+
+    4,
+
+    10
+
+  );
+
+  for (const candidate of candidates) {
+
+    const tooClose = points.some(point =>
+
+      Math.hypot(
+
+        point.x - candidate.x,
+
+        point.y - candidate.y
+
+      ) < spacing
+
+    );
+
+    if (tooClose) continue;
+
+    points.push({
+
+      x: candidate.x,
+
+      y: candidate.y
+
+    });
+
+    if (points.length >= CONFIG.MAX_POINTS) {
+
+      break;
+
+    }
+
+  }
+
+  return points;
+
+}
+
+
+/*************************************************
+ * 06｜局部特徵影像誤差
+ *************************************************/
+
+function patchError(a, b, ax, ay, bx, by) {
+
+  ax = Math.round(ax);
+
+  ay = Math.round(ay);
+
+  bx = Math.round(bx);
+
+  by = Math.round(by);
+
+  const r = CONFIG.PATCH_RADIUS;
+
+  if (
+
+    !inside(a, ax, ay, r + 1) ||
+
+    !inside(b, bx, by, r + 1)
+
+  ) return Infinity;
+
+  let sum = 0;
+
+  let sumSquared = 0;
+
+  let count = 0;
+
+  for (let y = -r; y <= r; y++) {
+
+    const ai = (ay + y) * a.width + ax;
+
+    const bi = (by + y) * b.width + bx;
+
+    for (let x = -r; x <= r; x++) {
+
+      const difference =
+
+        a.data[ai + x] - b.data[bi + x];
+
+      sum += difference;
+
+      sumSquared += difference * difference;
+
+      count++;
+
+    }
+
+  }
+
+  const mean = sum / count;
+
+  return Math.sqrt(
+
+    Math.max(
+
+      0,
+
+      sumSquared / count - mean * mean
+
+    ) + mean * mean * 0.15
+
+  );
+
+}
+
+
+/*************************************************
+ * 07｜多尺度特徵點追蹤
+ *************************************************/
+
+function followPoint(from, to, point, hintX, hintY) {
+
+  let moveX = hintX;
+
+  let moveY = hintY;
+
+  let finalError = Infinity;
+
+  for (let level = 2; level >= 0; level--) {
+
+    const scale = 2 ** level;
+
+    const a = from.levels[level];
+
+    const b = to.levels[level];
+
+    const px = point.x / scale;
+
+    const py = point.y / scale;
+
+    if (!inside(a, px, py, 3)) {
+
+      continue;
+
+    }
+
+    const centerX = Math.round(
+
+      px + moveX / scale
+
+    );
+
+    const centerY = Math.round(
+
+      py + moveY / scale
+
+    );
+
+    const radius = level === 2
+
+      ? CONFIG.SEARCH_RADIUS
+
+      : 2;
+
+    let best = null;
+
+    let bestRank = Infinity;
+
+    for (let dy = -radius; dy <= radius; dy++) {
+
+      for (let dx = -radius; dx <= radius; dx++) {
+
+        const x = centerX + dx;
+
+        const y = centerY + dy;
+
+        const error = patchError(
+
+          a, b, px, py, x, y
+
+        );
+
+        const rank =
+
+          error + Math.hypot(dx, dy) * 0.25;
+
+        if (rank < bestRank) {
+
+          bestRank = rank;
+
+          best = {
+
+            x,
+
+            y,
+
+            error
+
+          };
+
+        }
+
+      }
+
+    }
+
+    if (!best) return null;
+
+    moveX = (best.x - px) * scale;
+
+    moveY = (best.y - py) * scale;
+
+    finalError = best.error;
+
+  }
+
+  if (finalError > CONFIG.MAX_PATCH_ERROR) {
+
+    return null;
+
+  }
+
+  const x = point.x + moveX;
+
+  const y = point.y + moveY;
+
+  if (!inside(to.levels[0], x, y, 3)) {
+
+    return null;
+
+  }
+
+  return {
+
+    x,
+
+    y,
+
+    dx: moveX,
+
+    dy: moveY,
+
+    error: finalError
+
+  };
+
+}
+
+
+/*************************************************
+ * 08｜正反向特徵驗證
+ *
+ * 減少追蹤漂移與錯誤吸附
+ *************************************************/
+
+function verifiedPoint(from, to, point, vx, vy) {
+
+  const forward = followPoint(
+
+    from,
+
+    to,
+
+    point,
+
+    vx,
+
+    vy
+
+  );
+
+  if (!forward) return null;
+
+  const backward = followPoint(
+
+    to,
+
+    from,
+
+    forward,
+
+    -forward.dx,
+
+    -forward.dy
+
+  );
+
+  if (!backward) return null;
+
+  const error = Math.hypot(
+
+    backward.x - point.x,
+
+    backward.y - point.y
+
+  );
+
+  if (error > 2.5) return null;
+
+  return forward;
+
+}
+
+
+/*************************************************
+ * 09｜更新單一作品位置
+ *************************************************/
+
+function advanceTrack(track, from, to) {
+
+  if (
+
+    !from ||
+
+    from.width !== to.width ||
+
+    from.height !== to.height
+
+  ) return false;
+
+  if (track.points.length < CONFIG.MIN_POINTS) {
+
+    return false;
+
+  }
+
+  const dt = clamp(
+
+    (to.time - from.time) / 1000,
+
+    0.01,
+
+    0.25
+
+  );
+
+  const hintX = clamp(track.vx * dt, -24, 24);
+
+  const hintY = clamp(track.vy * dt, -24, 24);
+
+  const matches = [];
+
+  for (const point of track.points) {
+
+    const result = verifiedPoint(
+
+      from,
+
+      to,
+
+      point,
+
+      hintX,
+
+      hintY
+
+    );
+
+    if (result) {
+
+      matches.push(result);
+
+    }
+
+  }
+
+  if (matches.length < CONFIG.MIN_POINTS) {
+
+    track.points = [];
+
+    track.state = "occluded";
+
+    return false;
+
+  }
+
+  const dx = median(matches.map(p => p.dx));
+
+  const dy = median(matches.map(p => p.dy));
+
+  const inliers = matches.filter(point =>
+
+    Math.hypot(
+
+      point.dx - dx,
+
+      point.dy - dy
+
+    ) <= 4.5
+
+  );
+
+  const minimum = Math.max(
+
+    CONFIG.MIN_POINTS,
+
+    Math.ceil(track.points.length * 0.35)
+
+  );
+
+  if (inliers.length < minimum) {
+
+    track.points = [];
+
+    track.state = "occluded";
+
+    return false;
+
+  }
+
+  const moveX = median(inliers.map(p => p.dx));
+
+  const moveY = median(inliers.map(p => p.dy));
+
+  track.x = clamp(
+
+    track.x + moveX,
+
+    0,
+
+    to.width - 1
+
+  );
+
+  track.y = clamp(
+
+    track.y + moveY,
+
+    0,
+
+    to.height - 1
+
+  );
+
+  track.vx = track.vx * 0.35 +
+
+    moveX / dt * 0.65;
+
+  track.vy = track.vy * 0.35 +
+
+    moveY / dt * 0.65;
+
+  track.points = inliers.map(point => ({
+
+    x: point.x,
+
+    y: point.y
+
+  }));
+
+  track.localConfidence =
+
+    inliers.length / CONFIG.MAX_POINTS;
+
+  track.lastSeen = to.time;
+
+  track.state = "detected";
+
+  return true;
+
+}
+
+
+/*************************************************
+ * 10｜保留近期影格
+ *
+ * 用於補償雲端 AI 回傳延遲
+ *************************************************/
+
+function saveHistory(frame) {
+
+  history.push(frame);
+
+  while (
+
+    history.length > CONFIG.MAX_HISTORY ||
+
+    (
+
+      history.length > 1 &&
+
+      frame.time - history[0].time >
+
+        CONFIG.MAX_HISTORY_AGE
+
+    )
+
+  ) {
+
+    history.shift();
+
+  }
+
+}
+
+
+/*************************************************
+ * 11｜AI 確認後建立追蹤候選
+ *************************************************/
+
+function createCandidate(detection, frame) {
+
+  const track = {
+
+    id: 0,
+
+    x: detection.x * frame.width,
+
+    y: detection.y * frame.height,
+
+    width: detection.width * frame.width,
+
+    height: detection.height * frame.height,
+
+    confidence: detection.confidence,
+
+    localConfidence: 0,
+
+    vx: 0,
+
+    vy: 0,
+
+    points: [],
+
+    lastSeen: frame.time,
+
+    lastAISeen: frame.time,
+
+    bornAt: frame.time,
+
+    state: "detected"
+
+  };
+
+  track.points = findFeatures(frame, track);
+
+  return track;
+
+}
+
+
+/*************************************************
+ * 12｜補償 AI 回傳時的物件移動
+ *************************************************/
+
+function replayCandidate(candidate, sourceFrame) {
+
+  let last = sourceFrame;
+
+  const newerFrames = history.filter(frame =>
+
+    frame.id > sourceFrame.id
+
+  );
+
+  for (const frame of newerFrames) {
+
+    if (!advanceTrack(candidate, last, frame)) {
+
+      return false;
+
+    }
+
+    last = frame;
+
+  }
+
+  return true;
+
+}
+
+
+/*************************************************
+ * 13｜多物件配對
+ *************************************************/
+
+function matchCost(track, candidate) {
+
+  const distance = Math.hypot(
+
+    track.x - candidate.x,
+
+    track.y - candidate.y
+
+  );
+
+  const gate = Math.max(
+
+    20,
+
+    Math.min(
+
+      90,
+
+      Math.max(
+
+        track.width,
+
+        track.height,
+
+        candidate.width,
+
+        candidate.height
+
+      ) * 1.3
+
+    )
+
+  );
+
+  if (distance > gate) return Infinity;
+
+  const areaA = track.width * track.height;
+
+  const areaB = candidate.width * candidate.height;
+
+  const areaError = Math.abs(
+
+    Math.log(
+
+      Math.max(1, areaB) /
+
+      Math.max(1, areaA)
+
+    )
+
+  );
+
+  return distance / gate +
+
+    Math.min(areaError, 2) * 0.25;
+
+}
+
+
+/*************************************************
+ * 14｜AI 校正
+ *************************************************/
+
+function applyDetections(message) {
+
+  const sourceFrame = history.find(frame =>
+
+    frame.id === message.frameId
+
+  );
+
+  if (!sourceFrame || !previous) return;
+
+  const candidates = [];
+
+  for (const detection of message.detections) {
+
+    const candidate = createCandidate(
+
+      detection,
+
+      sourceFrame
+
+    );
+
+    const replayed = replayCandidate(
+
+      candidate,
+
+      sourceFrame
+
+    );
+
+    if (!replayed) {
+
+      // 無法可靠補償舊影格時，
+      // 不把舊位置直接套到現在畫面。
+
+      if (
+
+        previous.time - sourceFrame.time > 250
+
+      ) continue;
+
+      candidate.points = findFeatures(
+
+        previous,
+
+        candidate
+
+      );
+
+    }
+
+    candidate.lastAISeen = sourceFrame.time;
+
+    candidate.lastSeen = previous.time;
+
+    candidates.push(candidate);
+
+  }
+
+  const pairs = [];
+
+  for (const track of tracks) {
+
+    candidates.forEach((candidate, index) => {
+
+      const cost = matchCost(track, candidate);
+
+      if (Number.isFinite(cost)) {
+
+        pairs.push({
+
+          track,
+
+          index,
+
+          cost
+
+        });
+
+      }
+
+    });
+
+  }
+
+  pairs.sort((a, b) => a.cost - b.cost);
+
+  const usedTracks = new Set();
+
+  const usedCandidates = new Set();
+
+  for (const pair of pairs) {
+
+    if (
+
+      usedTracks.has(pair.track.id) ||
+
+      usedCandidates.has(pair.index)
+
+    ) continue;
+
+    const candidate = candidates[pair.index];
+
+    const track = pair.track;
+
+    track.x = candidate.x;
+
+    track.y = candidate.y;
+
+    track.width = candidate.width;
+
+    track.height = candidate.height;
+
+    track.points = candidate.points;
+
+    track.confidence = candidate.confidence;
+
+    track.localConfidence = candidate.localConfidence;
+
+    track.lastAISeen = candidate.lastAISeen;
+
+    track.lastSeen = candidate.lastSeen;
+
+    track.state = "detected";
+
+    usedTracks.add(track.id);
+
+    usedCandidates.add(pair.index);
+
+  }
+
+  candidates.forEach((candidate, index) => {
+
+    if (usedCandidates.has(index)) return;
+
+    if (tracks.length >= CONFIG.MAX_TRACKS) return;
+
+    candidate.id = nextId++;
+
+    candidate.bornAt = previous.time;
+
+    tracks.push(candidate);
+
+  });
+
+  publish("detections");
+
+}
+
+
+/*************************************************
+ * 15｜更新所有作品
+ *************************************************/
+
+function processFrame(message) {
+
+  const startedAt = performance.now();
+
+  const frame = makeFrame(message);
+
+  if (
+
+    previous &&
+
+    (
+
+      previous.width !== frame.width ||
+
+      previous.height !== frame.height
+
+    )
+
+  ) {
+
+    tracks = [];
+
+    history = [];
+
+    previous = null;
+
+  }
+
+  if (previous) {
+
+    for (const track of tracks) {
+
+      if (
+
+        frame.time - track.lastAISeen >
+
+          CONFIG.MAX_AI_AGE
+
+      ) {
+
+        track.state = "occluded";
+
+        continue;
+
+      }
+
+      advanceTrack(track, previous, frame);
+
+    }
+
+  }
+
+  tracks = tracks.filter(track =>
+
+    frame.time - track.lastSeen < CONFIG.HOLD_TIME &&
+
+    frame.time - track.lastAISeen < CONFIG.MAX_AI_AGE
+
+  );
+
+  previous = frame;
+
+  saveHistory(frame);
+
+  publish(
+
+    "frame",
+
+    performance.now() - startedAt
+
+  );
+
+}
+
+
+/*************************************************
+ * 16｜回傳所有作品位置
+ *************************************************/
+
+function publish(reason, cost = 0) {
+
+  if (!previous) return;
+
+  const w = previous.width;
+
+  const h = previous.height;
+
+  self.postMessage({
+
+    type: "tracks",
+
+    generation,
+
+    reason,
+
+    frameId: previous.id,
+
+    time: previous.time,
+
+    cost,
+
+    tracks: tracks.map(track => ({
+
+      id: track.id,
+
+      x: track.x / w,
+
+      y: track.y / h,
+
+      width: track.width / w,
+
+      height: track.height / h,
+
+      speed: Math.hypot(
+
+        track.vx / w,
+
+        track.vy / h
+
+      ),
+
+      confidence: track.confidence,
+
+      localConfidence: track.localConfidence,
+
+      featureCount: track.points.length,
+
+      state: track.state,
+
+      lastSeen: track.lastSeen,
+
+      lastAISeen: track.lastAISeen,
+
+      bornAt: track.bornAt
+
+    }))
+
+  });
+
+}
+
+
+/*************************************************
+ * 17｜接收主程式指令
+ *************************************************/
+
+self.onmessage = function(event) {
+
+  const message = event.data;
+
+  try {
+
+    if (message.type === "reset") {
+
+      generation = message.generation;
+
+      tracks = [];
+
+      history = [];
+
+      previous = null;
+
+      nextId = 1;
+
+      return;
+
+    }
+
+    if (message.generation !== generation) {
+
+      return;
+
+    }
+
+    if (message.type === "frame") {
+
+      processFrame(message);
+
+    }
+
+    if (message.type === "detections") {
+
+      applyDetections(message);
+
+    }
+
+  } catch (error) {
+
+    self.postMessage({
+
+      type: "error",
+
+      generation,
+
+      message: error.message
+
+    });
+
+  }
+
+};
