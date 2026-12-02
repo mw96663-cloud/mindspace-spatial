@@ -33,7 +33,23 @@ const CONFIG = {
 
   MAX_AI_AGE: 7000,
 
-  HOLD_TIME: 2200
+  HOLD_TIME: 2200,
+
+  // V3.1 防合併設定
+
+  NEW_TRACK_CONFIRMATIONS: 2,
+
+  PENDING_TIMEOUT: 4500,
+
+  DUPLICATE_IOU: 0.60,
+
+  MERGE_COVERAGE: 0.55,
+
+  MAX_AREA_GROWTH: 1.65,
+
+  MAX_SIZE_CHANGE: 1.30,
+
+  MIN_SIZE_CHANGE: 0.75
 
 };
 
@@ -46,7 +62,11 @@ let previous = null;
 let nextId = 1;
 
 let generation = 0;
+let pendingTracks = [];
 
+let rejectedMerges = 0;
+
+let rejectedDuplicates = 0;
 
 /*************************************************
  * 01｜基本工具
@@ -977,12 +997,599 @@ function matchCost(track, candidate) {
   return distance / gate +
 
     Math.min(areaError, 2) * 0.25;
+}
+
+
+/*************************************************
+ * V3.1｜Multi-object Identity Protection
+ *************************************************/
+
+function boxEdges(box) {
+
+  return {
+
+    left: box.x - box.width / 2,
+
+    right: box.x + box.width / 2,
+
+    top: box.y - box.height / 2,
+
+    bottom: box.y + box.height / 2
+
+  };
+
+}
+
+function boxArea(box) {
+
+  return Math.max(
+
+    1,
+
+    box.width * box.height
+
+  );
+
+}
+
+function intersectionArea(a, b) {
+
+  const A = boxEdges(a);
+
+  const B = boxEdges(b);
+
+  const width = Math.max(
+
+    0,
+
+    Math.min(A.right, B.right) -
+
+    Math.max(A.left, B.left)
+
+  );
+
+  const height = Math.max(
+
+    0,
+
+    Math.min(A.bottom, B.bottom) -
+
+    Math.max(A.top, B.top)
+
+  );
+
+  return width * height;
+
+}
+
+function boxIoU(a, b) {
+
+  const intersection =
+
+    intersectionArea(a, b);
+
+  const union =
+
+    boxArea(a) +
+
+    boxArea(b) -
+
+    intersection;
+
+  return intersection /
+
+    Math.max(1, union);
+
+}
+
+function coverageOf(target, container) {
+
+  return intersectionArea(
+
+    target,
+
+    container
+
+  ) / boxArea(target);
+
+}
+
+function containsCenter(container, target) {
+
+  const edges = boxEdges(container);
+
+  return (
+
+    target.x >= edges.left &&
+
+    target.x <= edges.right &&
+
+    target.y >= edges.top &&
+
+    target.y <= edges.bottom
+
+  );
 
 }
 
 
 /*************************************************
+ * 01｜辨識框是否為錯誤合併
+ *************************************************/
+
+function isMergedCandidate(candidate, references) {
+
+  const covered = references.filter(track => {
+
+    return (
+
+      containsCenter(candidate, track) &&
+
+      coverageOf(track, candidate) >=
+
+        CONFIG.MERGE_COVERAGE
+
+    );
+
+  });
+
+  if (covered.length < 2) {
+
+    return false;
+
+  }
+
+  const largestArea = Math.max(
+
+    ...covered.map(boxArea)
+
+  );
+
+  return (
+
+    boxArea(candidate) >
+
+      largestArea * 1.25
+
+  );
+
+}
+
+
+/*************************************************
+ * 02｜移除重複 AI 辨識框
+ *************************************************/
+
+function removeDuplicateCandidates(candidates) {
+
+  const sorted = [...candidates].sort(
+
+    (a, b) => b.confidence - a.confidence
+
+  );
+
+  const accepted = [];
+
+  for (const candidate of sorted) {
+
+    const duplicate = accepted.some(other => {
+
+      const areaRatio =
+
+        Math.min(
+
+          boxArea(candidate),
+
+          boxArea(other)
+
+        ) /
+
+        Math.max(
+
+          boxArea(candidate),
+
+          boxArea(other)
+
+        );
+
+      return (
+
+        areaRatio > 0.60 &&
+
+        boxIoU(candidate, other) >
+
+          CONFIG.DUPLICATE_IOU
+
+      );
+
+    });
+
+    if (duplicate) {
+
+      rejectedDuplicates++;
+
+      continue;
+
+    }
+
+    accepted.push(candidate);
+
+  }
+
+  return accepted;
+
+}
+
+
+/*************************************************
+ * 03｜同一批辨識結果中的大型合併框
+ *************************************************/
+
+function removeMergedCandidates(candidates) {
+
+  return candidates.filter(candidate => {
+
+    const smaller = candidates.filter(other => {
+
+      return (
+
+        other !== candidate &&
+
+        boxArea(other) <
+
+          boxArea(candidate) * 0.80
+
+      );
+
+    });
+
+    const references =
+
+      removeDuplicateCandidates(smaller);
+
+    const merged = isMergedCandidate(
+
+      candidate,
+
+      references
+
+    );
+
+    if (merged) {
+
+      rejectedMerges++;
+
+    }
+
+    return !merged;
+
+  });
+
+}
+
+
+/*************************************************
+ * 04｜限制既有作品尺寸突然放大
+ *************************************************/
+
+function safeSizeUpdate(track, candidate) {
+
+  const areaRatio =
+
+    boxArea(candidate) /
+
+    boxArea(track);
+
+  if (
+
+    areaRatio > CONFIG.MAX_AREA_GROWTH
+
+  ) {
+
+    return {
+
+      width: track.width,
+
+      height: track.height
+
+    };
+
+  }
+
+  return {
+
+    width: clamp(
+
+      candidate.width,
+
+      track.width * CONFIG.MIN_SIZE_CHANGE,
+
+      track.width * CONFIG.MAX_SIZE_CHANGE
+
+    ),
+
+    height: clamp(
+
+      candidate.height,
+
+      track.height * CONFIG.MIN_SIZE_CHANGE,
+
+      track.height * CONFIG.MAX_SIZE_CHANGE
+
+    )
+
+  };
+
+}
+
+
+/*************************************************
+ * 05｜保護既有作品的特徵點
+ *************************************************/
+
+function protectFeatureOwnership(candidate, ownerId) {
+
+  return candidate.points.filter(point => {
+
+    for (const other of tracks) {
+
+      if (other.id === ownerId) continue;
+
+      if (other.state !== "detected") continue;
+
+      for (const existing of other.points) {
+
+        const distance = Math.hypot(
+
+          point.x - existing.x,
+
+          point.y - existing.y
+
+        );
+
+        if (distance < 3) {
+
+          return false;
+
+        }
+
+      }
+
+    }
+
+    return true;
+
+  });
+
+}
+
+
+/*************************************************
+ * 06｜避免新作品重複出現在既有作品上
+ *************************************************/
+
+function overlapsExistingTrack(candidate) {
+
+  return tracks.some(track => {
+
+    const distance = Math.hypot(
+
+      candidate.x - track.x,
+
+      candidate.y - track.y
+
+    );
+
+    const radius = Math.max(
+
+      6,
+
+      Math.min(
+
+        candidate.width,
+
+        candidate.height,
+
+        track.width,
+
+        track.height
+
+      ) * 0.30
+
+    );
+
+    return (
+
+      boxIoU(candidate, track) > 0.45 ||
+
+      distance < radius
+
+    );
+
+  });
+
+}
+
+
+/*************************************************
+ * 07｜新作品二次確認
+ *************************************************/
+
+function confirmNewCandidates(candidates, now) {
+
+  const previousPending = pendingTracks.filter(
+
+    item => now - item.lastSeen <
+
+      CONFIG.PENDING_TIMEOUT
+
+  );
+
+  const nextPending = [];
+
+  const usedPending = new Set();
+
+  for (const candidate of candidates) {
+
+    if (
+
+      isMergedCandidate(candidate, tracks)
+
+    ) {
+
+      rejectedMerges++;
+
+      continue;
+
+    }
+
+    if (overlapsExistingTrack(candidate)) {
+
+      rejectedDuplicates++;
+
+      continue;
+
+    }
+
+    let best = null;
+
+    let bestIndex = -1;
+
+    let bestCost = Infinity;
+
+    previousPending.forEach((pending, index) => {
+
+      if (usedPending.has(index)) return;
+
+      const cost = matchCost(
+
+        pending,
+
+        candidate
+
+      );
+
+      if (cost < bestCost) {
+
+        best = pending;
+
+        bestIndex = index;
+
+        bestCost = cost;
+
+      }
+
+    });
+
+    let confirmations = 1;
+
+    if (best && bestCost < 0.85) {
+
+      usedPending.add(bestIndex);
+
+      confirmations =
+
+        best.confirmations + 1;
+
+    }
+
+    if (
+
+      confirmations <
+
+        CONFIG.NEW_TRACK_CONFIRMATIONS
+
+    ) {
+
+      nextPending.push({
+
+        x: candidate.x,
+
+        y: candidate.y,
+
+        width: candidate.width,
+
+        height: candidate.height,
+
+        confirmations,
+
+        lastSeen: now
+
+      });
+
+      continue;
+
+    }
+
+    if (
+
+      tracks.length >= CONFIG.MAX_TRACKS
+
+    ) continue;
+
+    candidate.points =
+
+      protectFeatureOwnership(
+
+        candidate,
+
+        null
+
+      );
+
+    if (
+
+      candidate.points.length <
+
+        CONFIG.MIN_POINTS
+
+    ) {
+
+      nextPending.push({
+
+        x: candidate.x,
+
+        y: candidate.y,
+
+        width: candidate.width,
+
+        height: candidate.height,
+
+        confirmations,
+
+        lastSeen: now
+
+      });
+
+      continue;
+
+    }
+
+    candidate.id = nextId++;
+
+    candidate.bornAt = now;
+
+    candidate.lastSeen = now;
+
+    candidate.state = "detected";
+
+    tracks.push(candidate);
+
+  }
+
+  // 未在本次辨識再次出現的候選不保留，
+  // 避免偶發誤判累積成新作品。
+
+  pendingTracks = nextPending;
+
+}
+
+/*************************************************
  * 14｜AI 校正
+ *************************************************/
+
+/*************************************************
+ * 14｜AI 校正 V3.1
  *************************************************/
 
 function applyDetections(message) {
@@ -995,7 +1602,14 @@ function applyDetections(message) {
 
   if (!sourceFrame || !previous) return;
 
-  const candidates = [];
+  let candidates = [];
+
+  const now = previous.time;
+
+
+  /***********************************************
+   * A｜建立 AI 候選作品
+   ***********************************************/
 
   for (const detection of message.detections) {
 
@@ -1017,9 +1631,6 @@ function applyDetections(message) {
 
     if (!replayed) {
 
-      // 無法可靠補償舊影格時，
-      // 不把舊位置直接套到現在畫面。
-
       if (
 
         previous.time - sourceFrame.time > 250
@@ -1038,11 +1649,73 @@ function applyDetections(message) {
 
     candidate.lastAISeen = sourceFrame.time;
 
-    candidate.lastSeen = previous.time;
+    candidate.lastSeen = now;
 
     candidates.push(candidate);
 
   }
+
+
+  /***********************************************
+   * B｜移除重複辨識
+   ***********************************************/
+
+  candidates = removeDuplicateCandidates(
+
+    candidates
+
+  );
+
+
+  /***********************************************
+   * C｜移除同批大型合併框
+   ***********************************************/
+
+  candidates = removeMergedCandidates(
+
+    candidates
+
+  );
+
+
+  /***********************************************
+   * D｜保護既有作品
+   ***********************************************/
+
+  const existingTracks = tracks.filter(track =>
+
+    now - track.lastSeen < CONFIG.HOLD_TIME
+
+  );
+
+  candidates = candidates.filter(candidate => {
+
+    if (
+
+      isMergedCandidate(
+
+        candidate,
+
+        existingTracks
+
+      )
+
+    ) {
+
+      rejectedMerges++;
+
+      return false;
+
+    }
+
+    return true;
+
+  });
+
+
+  /***********************************************
+   * E｜建立多作品配對
+   ***********************************************/
 
   const pairs = [];
 
@@ -1050,21 +1723,58 @@ function applyDetections(message) {
 
     candidates.forEach((candidate, index) => {
 
-      const cost = matchCost(track, candidate);
+      const areaRatio =
 
-      if (Number.isFinite(cost)) {
+        boxArea(candidate) /
 
-        pairs.push({
+        boxArea(track);
 
-          track,
+      // 避免把一個突然變大的辨識框
+      // 直接配對到原本的小作品。
 
-          index,
+      if (
 
-          cost
+        areaRatio > CONFIG.MAX_AREA_GROWTH
 
-        });
+      ) return;
+
+      const baseCost = matchCost(
+
+        track,
+
+        candidate
+
+      );
+
+      if (!Number.isFinite(baseCost)) {
+
+        return;
 
       }
+
+      const overlap = boxIoU(
+
+        track,
+
+        candidate
+
+      );
+
+      const cost =
+
+        baseCost +
+
+        (1 - overlap) * 0.25;
+
+      pairs.push({
+
+        track,
+
+        index,
+
+        cost
+
+      });
 
     });
 
@@ -1075,6 +1785,11 @@ function applyDetections(message) {
   const usedTracks = new Set();
 
   const usedCandidates = new Set();
+
+
+  /***********************************************
+   * F｜校正原本作品
+   ***********************************************/
 
   for (const pair of pairs) {
 
@@ -1090,25 +1805,60 @@ function applyDetections(message) {
 
     const track = pair.track;
 
-    track.x = candidate.x;
+    const protectedPoints =
 
-    track.y = candidate.y;
+      protectFeatureOwnership(
 
-    track.width = candidate.width;
+        candidate,
 
-    track.height = candidate.height;
+        track.id
 
-    track.points = candidate.points;
+      );
+
+    const size = safeSizeUpdate(
+
+      track,
+
+      candidate
+
+    );
+
+    // 只有可靠的特徵點才更新位置。
+    // 避免光圈被拉向兩個積木中間。
+
+    if (
+
+      protectedPoints.length >=
+
+        CONFIG.MIN_POINTS
+
+    ) {
+
+      track.x = candidate.x;
+
+      track.y = candidate.y;
+
+      track.width = size.width;
+
+      track.height = size.height;
+
+      track.points = protectedPoints;
+
+      track.localConfidence =
+
+        protectedPoints.length /
+
+        CONFIG.MAX_POINTS;
+
+      track.lastSeen = now;
+
+      track.state = "detected";
+
+    }
 
     track.confidence = candidate.confidence;
 
-    track.localConfidence = candidate.localConfidence;
-
     track.lastAISeen = candidate.lastAISeen;
-
-    track.lastSeen = candidate.lastSeen;
-
-    track.state = "detected";
 
     usedTracks.add(track.id);
 
@@ -1116,24 +1866,40 @@ function applyDetections(message) {
 
   }
 
-  candidates.forEach((candidate, index) => {
 
-    if (usedCandidates.has(index)) return;
+  /***********************************************
+   * G｜尚未配對的新作品
+   ***********************************************/
 
-    if (tracks.length >= CONFIG.MAX_TRACKS) return;
+  const unmatched = candidates.filter(
 
-    candidate.id = nextId++;
+    (candidate, index) =>
 
-    candidate.bornAt = previous.time;
+      !usedCandidates.has(index)
 
-    tracks.push(candidate);
+  );
 
-  });
+
+  /***********************************************
+   * H｜新作品二次確認
+   ***********************************************/
+
+  confirmNewCandidates(
+
+    unmatched,
+
+    now
+
+  );
+
+
+  /***********************************************
+   * I｜回傳追蹤資料
+   ***********************************************/
 
   publish("detections");
 
 }
-
 
 /*************************************************
  * 15｜更新所有作品
@@ -1238,9 +2004,19 @@ function publish(reason, cost = 0) {
 
     time: previous.time,
 
-    cost,
+  cost,
 
-    tracks: tracks.map(track => ({
+diagnostics: {
+
+  rejectedMerges,
+
+  rejectedDuplicates,
+
+  pendingCount: pendingTracks.length
+
+},
+
+tracks: tracks.map(track => ({
 
       id: track.id,
 
@@ -1291,21 +2067,28 @@ self.onmessage = function(event) {
 
   try {
 
-    if (message.type === "reset") {
+   if (message.type === "reset") {
 
-      generation = message.generation;
+  generation = message.generation;
 
-      tracks = [];
+  tracks = [];
 
-      history = [];
+  history = [];
 
-      previous = null;
+  previous = null;
 
-      nextId = 1;
+  pendingTracks = [];
+  nextId = 1;
 
-      return;
+  pendingTracks = [];
 
-    }
+  rejectedMerges = 0;
+
+  rejectedDuplicates = 0;
+
+  return;
+
+}
 
     if (message.generation !== generation) {
 
