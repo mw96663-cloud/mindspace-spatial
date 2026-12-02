@@ -1,270 +1,879 @@
 
 <!DOCTYPE html>
 <html lang="zh-Hant">
+
 <head>
 
-<meta charset="UTF-8">
+  <meta charset="UTF-8">
 
-<meta name="viewport"
-      content="width=device-width,initial-scale=1">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1.0">
 
-<title>Mindspace AI Test</title>
+  <title>Mindspace Spatial AI V2.1</title>
 
-<style>
+  <style>
 
-* {
-  box-sizing: border-box;
-}
+    * {
+      box-sizing: border-box;
+    }
 
-body {
-  margin: 0;
-  padding: 24px;
-  background: #101820;
-  color: #ffffff;
-  font-family: Arial, sans-serif;
-}
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #101820;
+      color: #ffffff;
+      font-family: Arial, "Microsoft JhengHei", sans-serif;
+    }
 
-main {
-  max-width: 900px;
-  margin: auto;
-}
+    main {
+      max-width: 1100px;
+      margin: auto;
+    }
 
-h1 {
-  color: #f5dba7;
-  letter-spacing: 2px;
-}
+    h1 {
+      font-size: 26px;
+      margin: 0 0 8px;
+    }
 
-input, button {
-  padding: 13px;
-  border-radius: 10px;
-  margin: 5px 0;
-  font-size: 16px;
-}
+    h2 {
+      font-size: 17px;
+      margin: 0 0 14px;
+    }
 
-input {
-  max-width: 100%;
-}
+    .subtitle {
+      color: #a6b7c8;
+      font-size: 14px;
+      margin-bottom: 24px;
+    }
 
-button {
-  border: 0;
-  background: #e8c98d;
-  color: #25332d;
-  cursor: pointer;
-  font-weight: bold;
-}
+    .panel {
+      background: #1b2733;
+      border: 1px solid #344453;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
 
-button:disabled {
-  opacity: 0.4;
-}
+    .controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
 
-#status {
-  padding: 15px;
-  background: #1c2b34;
-  border-radius: 12px;
-  margin: 15px 0;
-  color: #a6e4c5;
-}
+    input {
+      background: #111b24;
+      border: 1px solid #425466;
+      border-radius: 8px;
+      padding: 12px 14px;
+      color: white;
+      font-size: 16px;
+      min-width: 220px;
+      max-width: 100%;
+    }
 
-video {
-  width: 100%;
-  border-radius: 12px;
-  background: #000;
-}
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 12px 18px;
+      background: #427bd5;
+      color: white;
+      font-size: 15px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
 
-canvas {
-  width: 100%;
-  height: auto;
-  border-radius: 12px;
-}
+    button:hover:not(:disabled) {
+      background: #528de8;
+    }
 
-pre {
-  padding: 16px;
-  background: #1c2b34;
-  border-radius: 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
 
-</style>
+    #detectButton {
+      background: #218c70;
+    }
+
+    #stopButton {
+      background: #9e4848;
+    }
+
+    #status {
+      margin-top: 16px;
+      padding: 14px;
+      background: #111b24;
+      border-radius: 8px;
+      line-height: 1.6;
+      color: #d9e7f4;
+      overflow-wrap: anywhere;
+    }
+
+    #status.success {
+      color: #8ee5b5;
+    }
+
+    #status.error {
+      color: #ff9b9b;
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    video,
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-height: 120px;
+      background: #080d12;
+      border-radius: 10px;
+    }
+
+    pre {
+      margin: 0;
+      background: #0d151d;
+      padding: 16px;
+      border-radius: 10px;
+      color: #b8dfd0;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 450px;
+      overflow: auto;
+    }
+
+    .hidden,
+    [hidden] {
+      display: none !important;
+    }
+
+    @media (max-width: 720px) {
+
+      body {
+        padding: 14px;
+      }
+
+      h1 {
+        font-size: 22px;
+      }
+
+      .preview-grid {
+        grid-template-columns: 1fr;
+      }
+
+      input {
+        width: 100%;
+      }
+
+    }
+
+  </style>
 
 </head>
+
 
 <body>
 
 <main>
 
-<h1>MINDSPACE AI</h1>
+  <h1>Mindspace Spatial AI</h1>
 
-<p>Roboflow V3 真實積木辨識測試</p>
+  <div class="subtitle">
+    Roboflow V3｜Plus-Plus 積木辨識測試
+  </div>
 
-<input
-  id="password"
-  type="password"
-  placeholder="管理員存取密碼"
-  autocomplete="off">
 
-<button id="connect">
-  啟用 AI
-</button>
+  <!-- 管理員登入區 -->
 
-<button id="start" disabled>
-  開啟後置鏡頭
-</button>
+  <section id="loginPanel"
+           class="panel"
+           hidden>
 
-<button id="detect" disabled>
-  測試積木辨識
-</button>
+    <h2>管理員驗證</h2>
 
-<button id="stop">
-  停止鏡頭及 AI
-</button>
+    <form id="loginForm"
+          class="controls"
+          autocomplete="off">
 
-<div id="status">
-  等待 AI Bridge 連線
-</div>
+      <input
+        id="adminPassword"
+        type="password"
+        placeholder="輸入管理員密碼"
+        autocomplete="off"
+        maxlength="512"
+        required
+      >
 
-<video id="video"
-       autoplay
-       muted
-       playsinline>
-</video>
+      <button
+        id="connectButton"
+        type="submit"
+        disabled
+      >
+        啟用 AI
+      </button>
 
-<h3>AI 辨識結果</h3>
+    </form>
 
-<canvas id="result"></canvas>
+  </section>
 
-<pre id="json">尚未取得辨識資料</pre>
+
+  <!-- 攝影機控制區 -->
+
+  <section class="panel">
+
+    <div class="controls">
+
+      <button id="startButton" disabled>
+        開啟攝影機
+      </button>
+
+      <button id="detectButton" disabled>
+        測試積木辨識
+      </button>
+
+      <button id="stopButton" disabled>
+        停止攝影機
+      </button>
+
+      <button id="retryButton" hidden>
+        重新連線
+      </button>
+
+    </div>
+
+    <div id="status" role="status">
+      正在初始化 AI 系統……
+    </div>
+
+  </section>
+
+
+  <!-- 攝影機及 AI 辨識結果 -->
+
+  <div class="preview-grid">
+
+    <section class="panel">
+
+      <h2>攝影機即時畫面</h2>
+
+      <video
+        id="video"
+        autoplay
+        muted
+        playsinline
+      ></video>
+
+    </section>
+
+
+    <section class="panel">
+
+      <h2>AI 積木辨識結果</h2>
+
+      <canvas
+        id="resultCanvas"
+        width="640"
+        height="480"
+      ></canvas>
+
+    </section>
+
+  </div>
+
+
+  <!-- 真實 AI 回傳資料 -->
+
+  <section class="panel">
+
+    <h2>AI 回傳資料</h2>
+
+    <pre id="output">等待 AI 辨識……</pre>
+
+  </section>
 
 </main>
 
-<script src="./spatial-ai.js?v=2.0.0"></script>
+
+<!-- Mindspace Spatial AI V2.1 -->
+
+<script src="./spatial-ai.js?v=2.1.0"></script>
+
 
 <script>
 
 "use strict";
 
-const $ = id => document.getElementById(id);
+
+/*************************************************
+ * 01｜基本設定
+ *************************************************/
 
 const AI = window.MindspaceSpatialAI;
 
+const $ = id => document.getElementById(id);
+
 const video = $("video");
 
-const canvas = $("result");
+const canvas = $("resultCanvas");
 
 const ctx = canvas.getContext("2d");
 
+const loginPanel = $("loginPanel");
+
+const passwordInput = $("adminPassword");
+
+const connectButton = $("connectButton");
+
+const startButton = $("startButton");
+
+const detectButton = $("detectButton");
+
+const stopButton = $("stopButton");
+
+const retryButton = $("retryButton");
+
+const output = $("output");
+
 let stream = null;
 
-let session = 0;
+let starting = false;
 
-const capture = document.createElement("canvas");
+let detecting = false;
 
-const captureCtx = capture.getContext("2d");
+let initializing = false;
+
+let loggingIn = false;
+
+let currentSession = 0;
+
+let pageActive = true;
 
 
-function status(message) {
+/*************************************************
+ * 02｜更新系統狀態
+ *************************************************/
+
+function setStatus(message, type = "") {
 
   $("status").textContent = message;
+
+  $("status").className = type;
 
 }
 
 
 /*************************************************
- * 連線測試
+ * 03｜更新控制按鈕
  *************************************************/
 
-AI.waitReady()
+function updateControls() {
 
-  .then(() => {
+  const authorized = Boolean(
 
-    status("GAS Bridge 連線成功，請輸入密碼");
+    AI && AI.isAuthorized()
 
-  })
+  );
 
-  .catch(error => {
+  connectButton.disabled =
 
-    status(error.message);
+    initializing ||
 
-  });
+    loggingIn ||
+
+    !AI ||
+
+    !AI.getStatus().ready ||
+
+    Boolean(AI.getStatus().busy);
+
+  startButton.disabled =
+
+    !authorized ||
+
+    starting ||
+
+    initializing ||
+
+    Boolean(stream);
+
+  detectButton.disabled =
+
+    !authorized ||
+
+    !stream ||
+
+    starting ||
+
+    detecting ||
+
+    video.readyState < 2 ||
+
+    Boolean(AI && AI.getStatus().busy);
+
+  stopButton.disabled =
+
+    !stream && !starting;
+
+}
 
 
-$("connect").onclick = async function () {
+/*************************************************
+ * 04｜顯示管理員登入介面
+ *************************************************/
 
-  const currentSession = session;
+function showLogin() {
 
-  this.disabled = true;
+  loginPanel.hidden = false;
 
-  const inputPassword = $("password").value;
+  passwordInput.value = "";
 
-  $("password").value = "";
+  updateControls();
+
+}
+
+
+/*************************************************
+ * 05｜隱藏管理員登入介面
+ *************************************************/
+
+function hideLogin() {
+
+  loginPanel.hidden = true;
+
+  passwordInput.value = "";
+
+  updateControls();
+
+}
+
+
+/*************************************************
+ * 06｜AI 授權成功
+ *************************************************/
+
+function onAuthorized(result) {
+
+  hideLogin();
+
+  retryButton.hidden = true;
+
+  output.textContent = JSON.stringify({
+
+    success: true,
+
+    provider: "Roboflow",
+
+    modelVersion: 3,
+
+    authorized: true,
+
+    version: "2.1.0"
+
+  }, null, 2);
+
+  if (result && result.persisted === false) {
+
+    setStatus(
+
+      "AI 已啟用，但瀏覽器無法保存登入狀態",
+
+      "success"
+
+    );
+
+  } else {
+
+    setStatus(
+
+      stream
+
+        ? "AI 已啟用，可以開始積木辨識"
+
+        : "AI 已啟用，請開啟攝影機",
+
+      "success"
+
+    );
+
+  }
+
+  updateControls();
+
+}
+
+
+/*************************************************
+ * 07｜自動恢復既有 AI 授權
+ *************************************************/
+
+async function initializeAI() {
+
+  if (initializing || !pageActive) return;
+
+  initializing = true;
+
+  loginPanel.hidden = true;
+
+  retryButton.hidden = true;
+
+  updateControls();
 
   try {
 
-    status("正在驗證管理員權限...");
+    if (!AI) {
 
-    const result = await AI.authorize(
-      inputPassword
-    );
+      throw new Error(
 
-    if (currentSession !== session) {
+        "找不到 spatial-ai.js，請確認程式版本"
 
-      AI.logout();
+      );
+
+    }
+
+    if (AI.version !== "2.1.0") {
+
+      throw new Error(
+
+        "AI 程式版本不一致，請重新整理網頁"
+
+      );
+
+    }
+
+    setStatus("正在連接 AI 系統……");
+
+    await AI.waitReady();
+
+    if (!pageActive) return;
+
+    setStatus("正在確認 AI 授權……");
+
+    const result =
+
+      await AI.restoreAuthorization();
+
+    if (!pageActive) return;
+
+    if (result.success === true) {
+
+      onAuthorized(result);
 
       return;
 
     }
 
-    $("json").textContent =
-      JSON.stringify(result, null, 2);
+    if (result.authRequired) {
 
-    $("start").disabled = false;
+      showLogin();
 
-    $("detect").disabled = !stream;
+      setStatus(
 
-    status("AI 啟用成功：Roboflow V3");
+        "GAS Bridge 連線成功，請輸入管理員密碼"
 
-  } catch (error) {
+      );
 
-    status("AI 連線失敗：" + error.message);
-
-  } finally {
-
-    this.disabled = false;
-
-  }
-
-};
-
-
-/*************************************************
- * 開啟後置鏡頭
- *************************************************/
-
-$("start").onclick = async function () {
-
-  const currentSession = session;
-
-  this.disabled = true;
-
-  try {
-
-    if (!AI.getStatus().authorized) {
-
-      throw new Error("請先啟用 AI");
+      return;
 
     }
 
-    if (stream) {
+    retryButton.hidden = false;
 
-      stream.getTracks().forEach(
-        track => track.stop()
+    setStatus(
+
+      result.message ||
+
+      "暫時無法恢復 AI 連線，請重新連線",
+
+      "error"
+
+    );
+
+  } catch (error) {
+
+    retryButton.hidden = false;
+
+    setStatus(
+
+      "AI 連線失敗：" + error.message,
+
+      "error"
+
+    );
+
+  } finally {
+
+    initializing = false;
+
+    updateControls();
+
+  }
+
+}
+
+
+/*************************************************
+ * 08｜管理員首次登入
+ *************************************************/
+
+$("loginForm").addEventListener(
+
+  "submit",
+
+  async function(event) {
+
+    event.preventDefault();
+
+    if (
+
+      loggingIn ||
+
+      initializing ||
+
+      !AI
+
+    ) {
+
+      return;
+
+    }
+
+    let password = passwordInput.value;
+
+    if (!password) {
+
+      setStatus(
+
+        "請輸入管理員密碼",
+
+        "error"
+
+      );
+
+      return;
+
+    }
+
+    loggingIn = true;
+
+    passwordInput.value = "";
+
+    updateControls();
+
+    try {
+
+      setStatus(
+
+        "正在驗證管理員權限……"
+
+      );
+
+      const result =
+
+        await AI.authorize(password);
+
+      if (!pageActive) return;
+
+      if (result.success !== true) {
+
+        throw new Error(
+
+          result.message ||
+
+          "管理員登入失敗"
+
+        );
+
+      }
+
+      onAuthorized(result);
+
+    } catch (error) {
+
+      if (!pageActive) return;
+
+      showLogin();
+
+      setStatus(
+
+        "AI 連線失敗：" + error.message,
+
+        "error"
+
+      );
+
+    } finally {
+
+      password = "";
+
+      passwordInput.value = "";
+
+      loggingIn = false;
+
+      updateControls();
+
+    }
+
+  }
+
+);
+
+
+/*************************************************
+ * 09｜等待攝影機影像
+ *************************************************/
+
+function waitForVideo(timeout = 10000) {
+
+  if (
+
+    video.readyState >= 2 &&
+
+    video.videoWidth > 0 &&
+
+    video.videoHeight > 0
+
+  ) {
+
+    return Promise.resolve();
+
+  }
+
+  return new Promise(function(resolve, reject) {
+
+    let timer = null;
+
+    function cleanup() {
+
+      clearTimeout(timer);
+
+      video.removeEventListener(
+
+        "loadeddata",
+
+        onReady
+
+      );
+
+      video.removeEventListener(
+
+        "error",
+
+        onError
+
       );
 
     }
 
-    const newStream =
+    function onReady() {
+
+      cleanup();
+
+      resolve();
+
+    }
+
+    function onError() {
+
+      cleanup();
+
+      reject(
+
+        new Error("攝影機影像載入失敗")
+
+      );
+
+    }
+
+    video.addEventListener(
+
+      "loadeddata",
+
+      onReady
+
+    );
+
+    video.addEventListener(
+
+      "error",
+
+      onError
+
+    );
+
+    timer = setTimeout(function() {
+
+      cleanup();
+
+      reject(
+
+        new Error("攝影機影像載入逾時")
+
+      );
+
+    }, timeout);
+
+  });
+
+}
+
+
+/*************************************************
+ * 10｜開啟攝影機
+ *
+ * 優先使用平板或手機後置鏡頭
+ *************************************************/
+
+async function startCamera() {
+
+  if (
+
+    starting ||
+
+    stream ||
+
+    !AI ||
+
+    !AI.isAuthorized()
+
+  ) {
+
+    return;
+
+  }
+
+  starting = true;
+
+  const session = ++currentSession;
+
+  let newStream = null;
+
+  updateControls();
+
+  try {
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+
+      throw new Error(
+
+        "目前瀏覽器不支援攝影機"
+
+      );
+
+    }
+
+    setStatus("正在開啟攝影機……");
+
+    newStream =
+
       await navigator.mediaDevices.getUserMedia({
+
+        audio: false,
 
         video: {
 
@@ -286,16 +895,24 @@ $("start").onclick = async function () {
 
           }
 
-        },
-
-        audio: false
+        }
 
       });
 
-    if (currentSession !== session) {
+    if (
+
+      session !== currentSession ||
+
+      !pageActive ||
+
+      !AI.isAuthorized()
+
+    ) {
 
       newStream.getTracks().forEach(
+
         track => track.stop()
+
       );
 
       return;
@@ -308,114 +925,267 @@ $("start").onclick = async function () {
 
     await video.play();
 
-    if (currentSession !== session) return;
+    await waitForVideo();
 
-    $("detect").disabled = false;
+    if (
 
-    status("鏡頭已開啟，請放入 Plus-Plus 積木");
+      session !== currentSession ||
+
+      !pageActive
+
+    ) {
+
+      return;
+
+    }
+
+    stream.getVideoTracks().forEach(track => {
+
+      track.addEventListener("ended", function() {
+
+        if (
+
+          session === currentSession &&
+
+          stream === newStream
+
+        ) {
+
+          stopCamera(false);
+
+          setStatus(
+
+            "攝影機已中斷，請重新開啟",
+
+            "error"
+
+          );
+
+        }
+
+      });
+
+    });
+
+    setStatus(
+
+      "攝影機已開啟，請放置 Plus-Plus 積木",
+
+      "success"
+
+    );
 
   } catch (error) {
 
-    if (currentSession !== session) return;
+    if (newStream) {
 
-    status("鏡頭失敗：" + error.message);
+      newStream.getTracks().forEach(
 
-    this.disabled = !AI.getStatus().authorized;
+        track => track.stop()
 
-  }
-
-};
-
-
-/*************************************************
- * 真實影像辨識
- *************************************************/
-
-$("detect").onclick = async function () {
-
-  if (!video.videoWidth || !stream) return;
-
-  const currentSession = session;
-
-  this.disabled = true;
-
-  try {
-
-    status("Roboflow 正在辨識積木...");
-
-    capture.width = 640;
-
-    capture.height = Math.max(
-      1,
-      Math.round(
-        640 * video.videoHeight /
-        video.videoWidth
-      )
-    );
-
-    captureCtx.drawImage(
-      video,
-      0,
-      0,
-      capture.width,
-      capture.height
-    );
-
-    canvas.width = capture.width;
-
-    canvas.height = capture.height;
-
-    ctx.drawImage(capture, 0, 0);
-
-    const jpeg = capture.toDataURL(
-      "image/jpeg",
-      0.8
-    );
-
-    const result = await AI.detect(jpeg);
-
-    if (currentSession !== session) return;
-
-    $("json").textContent =
-      JSON.stringify(result, null, 2);
-
-    if (!result.success) {
-
-      throw new Error(
-        result.message || "請稍後再試"
       );
 
     }
 
-    const sourceWidth =
-      result.imageWidth > 0
-        ? result.imageWidth
-        : canvas.width;
+    if (session === currentSession) {
 
-    const sourceHeight =
-      result.imageHeight > 0
-        ? result.imageHeight
-        : canvas.height;
+      stream = null;
 
-    const sx = canvas.width / sourceWidth;
+      video.srcObject = null;
 
-    const sy = canvas.height / sourceHeight;
+      setStatus(
 
-    ctx.strokeStyle = "#75ffc0";
+        "攝影機開啟失敗：" + error.message,
 
-    ctx.fillStyle = "#75ffc0";
+        "error"
 
-    ctx.lineWidth = 2;
+      );
 
-    ctx.font = "14px Arial";
+    }
 
-    for (const item of result.predictions) {
+  } finally {
+
+    if (session === currentSession) {
+
+      starting = false;
+
+    }
+
+    updateControls();
+
+  }
+
+}
+
+
+/*************************************************
+ * 11｜拍攝 JPEG 影像
+ *************************************************/
+
+function captureImage() {
+
+  if (
+
+    !stream ||
+
+    video.readyState < 2 ||
+
+    !video.videoWidth ||
+
+    !video.videoHeight
+
+  ) {
+
+    throw new Error(
+
+      "攝影機尚未準備完成"
+
+    );
+
+  }
+
+  const width = 640;
+
+  const height = Math.max(
+
+    1,
+
+    Math.round(
+
+      video.videoHeight /
+
+      video.videoWidth *
+
+      width
+
+    )
+
+  );
+
+  canvas.width = width;
+
+  canvas.height = height;
+
+  ctx.drawImage(
+
+    video,
+
+    0,
+
+    0,
+
+    width,
+
+    height
+
+  );
+
+  return canvas.toDataURL(
+
+    "image/jpeg",
+
+    0.8
+
+  );
+
+}
+
+
+/*************************************************
+ * 12｜繪製 Roboflow 真實辨識框
+ *************************************************/
+
+function drawPredictions(result) {
+
+  const predictions = result.predictions;
+
+  if (!Array.isArray(predictions)) {
+
+    throw new Error(
+
+      "AI 辨識結果格式異常"
+
+    );
+
+  }
+
+  const sourceWidth =
+
+    Number(result.imageWidth) > 0
+
+      ? Number(result.imageWidth)
+
+      : canvas.width;
+
+  const sourceHeight =
+
+    Number(result.imageHeight) > 0
+
+      ? Number(result.imageHeight)
+
+      : canvas.height;
+
+  const scaleX =
+
+    canvas.width / sourceWidth;
+
+  const scaleY =
+
+    canvas.height / sourceHeight;
+
+  ctx.save();
+
+  try {
+
+    ctx.lineWidth = 3;
+
+    ctx.strokeStyle = "#39ff88";
+
+    ctx.font = "bold 14px Arial";
+
+    ctx.textBaseline = "top";
+
+    for (const item of predictions) {
+
+      if (
+
+        !item ||
+
+        item.class !== "plus_plus_creation" ||
+
+        !Number.isFinite(item.x) ||
+
+        !Number.isFinite(item.y) ||
+
+        !Number.isFinite(item.width) ||
+
+        !Number.isFinite(item.height) ||
+
+        !Number.isFinite(item.confidence)
+
+      ) {
+
+        continue;
+
+      }
 
       const x =
-        (item.x - item.width / 2) * sx;
+
+        (item.x - item.width / 2) * scaleX;
 
       const y =
-        (item.y - item.height / 2) * sy;
+
+        (item.y - item.height / 2) * scaleY;
+
+      const width = item.width * scaleX;
+
+      const height = item.height * scaleY;
+
+      if (width <= 0 || height <= 0) {
+
+        continue;
+
+      }
 
       ctx.strokeRect(
 
@@ -423,114 +1193,561 @@ $("detect").onclick = async function () {
 
         y,
 
-        item.width * sx,
+        width,
 
-        item.height * sy
+        height
 
       );
+
+      const confidence =
+
+        Math.round(item.confidence * 100);
+
+      const label =
+
+        "Plus-Plus " + confidence + "%";
+
+      const textWidth =
+
+        ctx.measureText(label).width;
+
+      const labelX = Math.max(
+
+        0,
+
+        Math.min(
+
+          x,
+
+          canvas.width - textWidth - 12
+
+        )
+
+      );
+
+      const labelY = Math.max(
+
+        0,
+
+        y - 24
+
+      );
+
+      ctx.fillStyle = "#39ff88";
+
+      ctx.fillRect(
+
+        labelX,
+
+        labelY,
+
+        textWidth + 12,
+
+        23
+
+      );
+
+      ctx.fillStyle = "#082016";
 
       ctx.fillText(
 
-        "Plus-Plus " +
+        label,
 
-        Math.round(item.confidence * 100) +
+        labelX + 6,
 
-        "%",
-
-        x,
-
-        Math.max(15, y - 6)
+        labelY + 4
 
       );
-
-    }
-
-    const info = AI.getStatus();
-
-    status(
-
-      "辨識完成：" +
-
-      result.predictions.length +
-
-      " 個作品｜API " +
-
-      info.lastApiLatency +
-
-      " ms｜總延遲 " +
-
-      info.lastLatency +
-
-      " ms"
-
-    );
-
-  } catch (error) {
-
-    if (currentSession === session) {
-
-      status("辨識失敗：" + error.message);
 
     }
 
   } finally {
 
-    if (currentSession === session) {
-
-      this.disabled =
-
-        !stream ||
-
-        !AI.getStatus().authorized;
-
-    }
+    ctx.restore();
 
   }
 
-};
+}
 
 
 /*************************************************
- * 停止所有功能
+ * 13｜真實 AI 積木辨識
  *************************************************/
 
-function stopAll() {
+async function detectCreation() {
 
-  session++;
+  if (
+
+    detecting ||
+
+    !stream ||
+
+    !AI ||
+
+    !AI.isAuthorized()
+
+  ) {
+
+    return;
+
+  }
+
+  detecting = true;
+
+  const session = currentSession;
+
+  updateControls();
+
+  try {
+
+    setStatus(
+
+      "Roboflow AI 正在辨識積木……"
+
+    );
+
+    const image = captureImage();
+
+    const startTime = performance.now();
+
+    const result = await AI.detect(image);
+
+    if (
+
+      session !== currentSession ||
+
+      !pageActive
+
+    ) {
+
+      return;
+
+    }
+
+    if (result.authRequired) {
+
+      stopCamera(false);
+
+      showLogin();
+
+      setStatus(
+
+        "請輸入管理員密碼以啟用 AI"
+
+      );
+
+      return;
+
+    }
+
+    if (result.cancelled) {
+
+      return;
+
+    }
+
+    if (result.busy) {
+
+      setStatus(
+
+        result.message ||
+
+        "上一筆辨識尚未完成，請稍後再試"
+
+      );
+
+      return;
+
+    }
+
+    if (result.limitReached) {
+
+      output.textContent = JSON.stringify(
+
+        result,
+
+        null,
+
+        2
+
+      );
+
+      setStatus(
+
+        "已達今日 AI 辨識使用上限",
+
+        "error"
+
+      );
+
+      return;
+
+    }
+
+    if (result.success !== true) {
+
+      throw new Error(
+
+        result.message ||
+
+        "AI 辨識失敗"
+
+      );
+
+    }
+
+    drawPredictions(result);
+
+    const totalLatency =
+
+      Math.round(
+
+        performance.now() - startTime
+
+      );
+
+    const count = result.predictions.length;
+
+    const apiLatency =
+
+      Number.isFinite(result.elapsedMs)
+
+        ? result.elapsedMs + " ms"
+
+        : "未提供";
+
+    output.textContent = JSON.stringify({
+
+      ...result,
+
+      totalLatencyMs: totalLatency
+
+    }, null, 2);
+
+    setStatus(
+
+      "辨識完成｜偵測到 " +
+
+      count +
+
+      " 個積木作品｜API：" +
+
+      apiLatency +
+
+      "｜總耗時：" +
+
+      totalLatency +
+
+      " ms",
+
+      "success"
+
+    );
+
+  } catch (error) {
+
+    if (
+
+      session !== currentSession ||
+
+      !pageActive
+
+    ) {
+
+      return;
+
+    }
+
+    setStatus(
+
+      "AI 辨識失敗：" + error.message,
+
+      "error"
+
+    );
+
+  } finally {
+
+    detecting = false;
+
+    updateControls();
+
+  }
+
+}
+
+
+/*************************************************
+ * 14｜停止攝影機
+ *
+ * 不呼叫 AI.logout()
+ * 不清除瀏覽器授權
+ *************************************************/
+
+function stopCamera(showMessage = true) {
+
+  currentSession++;
+
+  starting = false;
 
   if (stream) {
 
     stream.getTracks().forEach(
+
       track => track.stop()
+
     );
 
     stream = null;
 
   }
 
+  video.pause();
+
   video.srcObject = null;
 
-  AI.logout();
+  ctx.clearRect(
 
-  $("password").value = "";
+    0,
 
-  $("start").disabled = true;
+    0,
 
-  $("detect").disabled = true;
+    canvas.width,
 
-  status("鏡頭與 AI 已停止");
+    canvas.height
+
+  );
+
+  if (showMessage) {
+
+    output.textContent =
+
+      "等待下一次 AI 辨識……";
+
+    setStatus(
+
+      "攝影機已停止，可以重新開啟"
+
+    );
+
+  }
+
+  updateControls();
 
 }
 
 
-$("stop").onclick = stopAll;
+/*************************************************
+ * 15｜授權狀態變更
+ *************************************************/
 
 window.addEventListener(
-  "pagehide",
-  stopAll
+
+  "mindspace:spatial-ai-auth-changed",
+
+  function(event) {
+
+    if (!pageActive) return;
+
+    if (event.detail?.authorized === true) {
+
+      hideLogin();
+
+      return;
+
+    }
+
+    if (loggingIn || initializing) {
+
+      return;
+
+    }
+
+    stopCamera(false);
+
+    showLogin();
+
+    setStatus(
+
+      "請輸入管理員密碼以啟用 AI"
+
+    );
+
+  }
+
 );
+
+
+/*************************************************
+ * 16｜其他分頁授權同步
+ *************************************************/
+
+window.addEventListener(
+
+  "mindspace:spatial-ai-restore-needed",
+
+  function() {
+
+    if (!pageActive) return;
+
+    if (
+
+      initializing ||
+
+      loggingIn ||
+
+      detecting ||
+
+      starting
+
+    ) {
+
+      retryButton.hidden = false;
+
+      return;
+
+    }
+
+    initializeAI();
+
+  }
+
+);
+
+
+/*************************************************
+ * 17｜Bridge 重新連線
+ *************************************************/
+
+window.addEventListener(
+
+  "mindspace:spatial-ai-ready",
+
+  function() {
+
+    updateControls();
+
+    if (
+
+      pageActive &&
+
+      !initializing &&
+
+      !loggingIn &&
+
+      !detecting &&
+
+      !starting &&
+
+      !AI.isAuthorized()
+
+    ) {
+
+      initializeAI();
+
+    }
+
+  }
+
+);
+
+
+/*************************************************
+ * 18｜按鈕事件
+ *************************************************/
+
+startButton.addEventListener(
+
+  "click",
+
+  startCamera
+
+);
+
+detectButton.addEventListener(
+
+  "click",
+
+  detectCreation
+
+);
+
+stopButton.addEventListener(
+
+  "click",
+
+  function() {
+
+    stopCamera(true);
+
+  }
+
+);
+
+retryButton.addEventListener(
+
+  "click",
+
+  initializeAI
+
+);
+
+
+/*************************************************
+ * 19｜頁面關閉
+ *
+ * 僅停止攝影機
+ * 不清除管理員授權
+ *************************************************/
+
+window.addEventListener(
+
+  "pagehide",
+
+  function() {
+
+    pageActive = false;
+
+    stopCamera(false);
+
+    passwordInput.value = "";
+
+  }
+
+);
+
+
+/*************************************************
+ * 20｜瀏覽器返回頁面
+ *************************************************/
+
+window.addEventListener(
+
+  "pageshow",
+
+  function(event) {
+
+    pageActive = true;
+
+    if (event.persisted) {
+
+      initializeAI();
+
+    }
+
+  }
+
+);
+
+
+/*************************************************
+ * 21｜初始化
+ *************************************************/
+
+initializeAI();
 
 </script>
 
 </body>
+
 </html>
