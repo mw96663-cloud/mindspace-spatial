@@ -14,13 +14,13 @@
 
   const CONFIG = {
 
-    VERSION: "3.0.0",
+    VERSION: "3.1.0",
 
     MODEL_VERSION: 3,
 
     WORKER_URL:
 
-      "./spatial-tracking-worker.js?v=3.0.0",
+      "./spatial-tracking-worker.js?v=3.1.0",
 
     AI_INTERVAL: 1200,
 
@@ -127,7 +127,15 @@
   let featureCount = 0;
 
   let workerLatency = 0;
+  let mergeDiagnostics = {
 
+  rejectedMerges: 0,
+
+  rejectedDuplicates: 0,
+
+  pendingCount: 0
+
+};
   let localWidth = CONFIG.LOCAL_WIDTH;
 
   let localHeight = 180;
@@ -404,7 +412,27 @@
 
   function applyWorkerTracks(data) {
 
-    const now = performance.now();
+  const now = performance.now();
+
+  if (data.diagnostics) {
+
+    mergeDiagnostics = {
+
+      rejectedMerges:
+
+        data.diagnostics.rejectedMerges || 0,
+
+      rejectedDuplicates:
+
+        data.diagnostics.rejectedDuplicates || 0,
+
+      pendingCount:
+
+        data.diagnostics.pendingCount || 0
+
+    };
+
+  }
 
     const incomingIds = new Set();
 
@@ -1571,9 +1599,21 @@
 
       trackCount: tracks.size,
 
-      featureCount,
+    featureCount,
 
-      latency,
+rejectedMerges:
+
+  mergeDiagnostics.rejectedMerges,
+
+rejectedDuplicates:
+
+  mergeDiagnostics.rejectedDuplicates,
+
+pendingCount:
+
+  mergeDiagnostics.pendingCount,
+
+latency,
 
       apiLatency,
 
