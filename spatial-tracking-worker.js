@@ -13,6 +13,7 @@
 
 "use strict";
 
+
 const CONFIG = {
 
   MAX_POINTS: 16,
@@ -31,27 +32,34 @@ const CONFIG = {
 
   MAX_PATCH_ERROR: 26,
 
-  MAX_AI_AGE: 7000,
+  MAX_AI_AGE: 10000,
 
-  HOLD_TIME: 2200,
+  HOLD_TIME: 4000,
 
-  // V3.1 防合併設定
+  // V3.2 柔性追蹤保護
 
-  NEW_TRACK_CONFIRMATIONS: 2,
+  NEW_TRACK_CONFIRMATIONS: 1,
+
+  SUSPICIOUS_CONFIRMATIONS: 2,
 
   PENDING_TIMEOUT: 4500,
 
-  DUPLICATE_IOU: 0.60,
+  DUPLICATE_IOU: 0.82,
 
-  MERGE_COVERAGE: 0.55,
+  MERGE_COVERAGE: 0.65,
 
-  MAX_AREA_GROWTH: 1.65,
+  MAX_AREA_GROWTH: 1.85,
 
   MAX_SIZE_CHANGE: 1.30,
 
-  MIN_SIZE_CHANGE: 0.75
+  MIN_SIZE_CHANGE: 0.75,
+
+  RECOVERY_TIME: 4000,
+
+  FEATURE_PROTECTION_RADIUS: 1.5
 
 };
+
 
 let tracks = [];
 
@@ -942,7 +950,12 @@ function replayCandidate(candidate, sourceFrame) {
  * 13｜多物件配對
  *************************************************/
 
+
 function matchCost(track, candidate) {
+
+  const recovering =
+
+    track.state === "occluded";
 
   const distance = Math.hypot(
 
@@ -952,35 +965,37 @@ function matchCost(track, candidate) {
 
   );
 
-  const gate = Math.max(
+  const size = Math.max(
 
-    20,
+    track.width,
 
-    Math.min(
+    track.height,
 
-      90,
+    candidate.width,
 
-      Math.max(
-
-        track.width,
-
-        track.height,
-
-        candidate.width,
-
-        candidate.height
-
-      ) * 1.3
-
-    )
+    candidate.height
 
   );
 
-  if (distance > gate) return Infinity;
+  const gate = recovering
 
-  const areaA = track.width * track.height;
+    ? Math.max(30, Math.min(100, size * 1.8))
 
-  const areaB = candidate.width * candidate.height;
+    : Math.max(20, Math.min(90, size * 1.3));
+
+  if (distance > gate) {
+
+    return Infinity;
+
+  }
+
+  const areaA =
+
+    track.width * track.height;
+
+  const areaB =
+
+    candidate.width * candidate.height;
 
   const areaError = Math.abs(
 
@@ -994,10 +1009,22 @@ function matchCost(track, candidate) {
 
   );
 
-  return distance / gate +
+  if (areaError > Math.log(2.5)) {
 
-    Math.min(areaError, 2) * 0.25;
+    return Infinity;
+
+  }
+
+  return (
+
+    distance / gate +
+
+    Math.min(areaError, 2) * 0.35
+
+  );
+
 }
+
 
 
 /*************************************************
@@ -1160,6 +1187,7 @@ function isMergedCandidate(candidate, references) {
  * 02｜移除重複 AI 辨識框
  *************************************************/
 
+
 function removeDuplicateCandidates(candidates) {
 
   const sorted = [...candidates].sort(
@@ -1192,13 +1220,41 @@ function removeDuplicateCandidates(candidates) {
 
         );
 
+      const distance = Math.hypot(
+
+        candidate.x - other.x,
+
+        candidate.y - other.y
+
+      );
+
+      const centerThreshold = Math.max(
+
+        2,
+
+        Math.min(
+
+          candidate.width,
+
+          candidate.height,
+
+          other.width,
+
+          other.height
+
+        ) * 0.12
+
+      );
+
       return (
 
-        areaRatio > 0.60 &&
+        areaRatio > 0.80 &&
 
         boxIoU(candidate, other) >
 
-          CONFIG.DUPLICATE_IOU
+          CONFIG.DUPLICATE_IOU &&
+
+        distance < centerThreshold
 
       );
 
@@ -1219,6 +1275,7 @@ function removeDuplicateCandidates(candidates) {
   return accepted;
 
 }
+
 
 
 /*************************************************
@@ -1327,9 +1384,12 @@ function safeSizeUpdate(track, candidate) {
  * 05｜保護既有作品的特徵點
  *************************************************/
 
+
 function protectFeatureOwnership(candidate, ownerId) {
 
-  return candidate.points.filter(point => {
+  const originalPoints = candidate.points || [];
+
+  const protectedPoints = originalPoints.filter(point => {
 
     for (const other of tracks) {
 
@@ -1347,7 +1407,13 @@ function protectFeatureOwnership(candidate, ownerId) {
 
         );
 
-        if (distance < 3) {
+        if (
+
+          distance <
+
+          CONFIG.FEATURE_PROTECTION_RADIUS
+
+        ) {
 
           return false;
 
@@ -1361,12 +1427,47 @@ function protectFeatureOwnership(candidate, ownerId) {
 
   });
 
+  // 優先使用獨立特徵點
+
+  if (
+
+    protectedPoints.length >=
+
+    CONFIG.MIN_POINTS
+
+  ) {
+
+    return protectedPoints;
+
+  }
+
+  // 已存在的作品不因為靠近其他作品
+  // 就失去全部有效特徵點
+
+  if (
+
+    ownerId !== null &&
+
+    originalPoints.length >=
+
+      CONFIG.MIN_POINTS
+
+  ) {
+
+    return originalPoints;
+
+  }
+
+  return protectedPoints;
+
 }
+
 
 
 /*************************************************
  * 06｜避免新作品重複出現在既有作品上
  *************************************************/
+
 
 function overlapsExistingTrack(candidate) {
 
@@ -1382,7 +1483,7 @@ function overlapsExistingTrack(candidate) {
 
     const radius = Math.max(
 
-      6,
+      2,
 
       Math.min(
 
@@ -1394,21 +1495,98 @@ function overlapsExistingTrack(candidate) {
 
         track.height
 
-      ) * 0.30
+      ) * 0.15
 
     );
 
+    const areaRatio =
+
+      Math.min(
+
+        boxArea(candidate),
+
+        boxArea(track)
+
+      ) /
+
+      Math.max(
+
+        boxArea(candidate),
+
+        boxArea(track)
+
+      );
+
     return (
 
-      boxIoU(candidate, track) > 0.45 ||
+      boxIoU(candidate, track) > 0.80 &&
 
-      distance < radius
+      distance < radius &&
+
+      areaRatio > 0.75
 
     );
 
   });
 
 }
+
+/*************************************************
+ * V3.2｜可疑新作品判斷
+ *************************************************/
+
+function isSuspiciousCandidate(candidate) {
+
+  return tracks.some(track => {
+
+    const overlap = boxIoU(
+
+      candidate,
+
+      track
+
+    );
+
+    const distance = Math.hypot(
+
+      candidate.x - track.x,
+
+      candidate.y - track.y
+
+    );
+
+    const size = Math.max(
+
+      candidate.width,
+
+      candidate.height,
+
+      track.width,
+
+      track.height
+
+    );
+
+    return (
+
+      overlap > 0.35 ||
+
+      (
+
+        distance < size * 0.65 &&
+
+        boxArea(candidate) >
+
+          boxArea(track) * 1.35
+
+      )
+
+    );
+
+  });
+
+}
+
 
 
 /*************************************************
@@ -1419,7 +1597,9 @@ function confirmNewCandidates(candidates, now) {
 
   const previousPending = pendingTracks.filter(
 
-    item => now - item.lastSeen <
+    item =>
+
+      now - item.lastSeen <
 
       CONFIG.PENDING_TIMEOUT
 
@@ -1431,17 +1611,17 @@ function confirmNewCandidates(candidates, now) {
 
   for (const candidate of candidates) {
 
-    if (
+    // 保留大型幽靈光圈攔截機制
 
-      isMergedCandidate(candidate, tracks)
-
-    ) {
+    if (isMergedCandidate(candidate, tracks)) {
 
       rejectedMerges++;
 
       continue;
 
     }
+
+    // 只排除高度相似的重複作品
 
     if (overlapsExistingTrack(candidate)) {
 
@@ -1450,6 +1630,16 @@ function confirmNewCandidates(candidates, now) {
       continue;
 
     }
+
+    const suspicious =
+
+      isSuspiciousCandidate(candidate);
+
+    const requiredConfirmations = suspicious
+
+      ? CONFIG.SUSPICIOUS_CONFIRMATIONS
+
+      : CONFIG.NEW_TRACK_CONFIRMATIONS;
 
     let best = null;
 
@@ -1487,17 +1677,25 @@ function confirmNewCandidates(candidates, now) {
 
       usedPending.add(bestIndex);
 
-      confirmations =
-
-        best.confirmations + 1;
+      confirmations = best.confirmations + 1;
 
     }
 
+    const protectedPoints =
+
+      protectFeatureOwnership(
+
+        candidate,
+
+        null
+
+      );
+
     if (
 
-      confirmations <
+      confirmations < requiredConfirmations ||
 
-        CONFIG.NEW_TRACK_CONFIRMATIONS
+      protectedPoints.length < CONFIG.MIN_POINTS
 
     ) {
 
@@ -1527,43 +1725,7 @@ function confirmNewCandidates(candidates, now) {
 
     ) continue;
 
-    candidate.points =
-
-      protectFeatureOwnership(
-
-        candidate,
-
-        null
-
-      );
-
-    if (
-
-      candidate.points.length <
-
-        CONFIG.MIN_POINTS
-
-    ) {
-
-      nextPending.push({
-
-        x: candidate.x,
-
-        y: candidate.y,
-
-        width: candidate.width,
-
-        height: candidate.height,
-
-        confirmations,
-
-        lastSeen: now
-
-      });
-
-      continue;
-
-    }
+    candidate.points = protectedPoints;
 
     candidate.id = nextId++;
 
@@ -1573,16 +1735,20 @@ function confirmNewCandidates(candidates, now) {
 
     candidate.state = "detected";
 
+    candidate.localConfidence =
+
+      protectedPoints.length /
+
+      CONFIG.MAX_POINTS;
+
     tracks.push(candidate);
 
   }
 
-  // 未在本次辨識再次出現的候選不保留，
-  // 避免偶發誤判累積成新作品。
-
   pendingTracks = nextPending;
 
 }
+
 
 /*************************************************
  * 14｜AI 校正
@@ -1590,6 +1756,11 @@ function confirmNewCandidates(candidates, now) {
 
 /*************************************************
  * 14｜AI 校正 V3.1
+ *************************************************/
+
+
+/*************************************************
+ * 14｜AI 校正 V3.2
  *************************************************/
 
 function applyDetections(message) {
@@ -1605,6 +1776,283 @@ function applyDetections(message) {
   let candidates = [];
 
   const now = previous.time;
+
+  // A｜建立候選作品
+
+  for (const detection of message.detections) {
+
+    const candidate = createCandidate(
+
+      detection,
+
+      sourceFrame
+
+    );
+
+    const replayed = replayCandidate(
+
+      candidate,
+
+      sourceFrame
+
+    );
+
+    if (!replayed) {
+
+      if (
+
+        previous.time - sourceFrame.time > 250
+
+      ) continue;
+
+      candidate.points = findFeatures(
+
+        previous,
+
+        candidate
+
+      );
+
+    }
+
+    candidate.lastAISeen = sourceFrame.time;
+
+    candidate.lastSeen = now;
+
+    candidates.push(candidate);
+
+  }
+
+  // B｜僅排除高度重複的辨識框
+
+  candidates = removeDuplicateCandidates(
+
+    candidates
+
+  );
+
+  // C｜攔截大型合併框
+
+  candidates = removeMergedCandidates(
+
+    candidates
+
+  );
+
+  // D｜保留近期既有作品
+
+  const existingTracks = tracks.filter(track =>
+
+    now - track.lastSeen < CONFIG.RECOVERY_TIME
+
+  );
+
+  candidates = candidates.filter(candidate => {
+
+    if (
+
+      isMergedCandidate(
+
+        candidate,
+
+        existingTracks
+
+      )
+
+    ) {
+
+      rejectedMerges++;
+
+      return false;
+
+    }
+
+    return true;
+
+  });
+
+  // E｜優先配對既有作品
+
+  const pairs = [];
+
+  for (const track of tracks) {
+
+    candidates.forEach((candidate, index) => {
+
+      const areaRatio =
+
+        boxArea(candidate) /
+
+        boxArea(track);
+
+      if (
+
+        areaRatio > CONFIG.MAX_AREA_GROWTH
+
+      ) return;
+
+      const baseCost = matchCost(
+
+        track,
+
+        candidate
+
+      );
+
+      if (!Number.isFinite(baseCost)) {
+
+        return;
+
+      }
+
+      const overlap = boxIoU(
+
+        track,
+
+        candidate
+
+      );
+
+      const cost =
+
+        baseCost +
+
+        (1 - overlap) * 0.15;
+
+      pairs.push({
+
+        track,
+
+        index,
+
+        cost
+
+      });
+
+    });
+
+  }
+
+  pairs.sort((a, b) => a.cost - b.cost);
+
+  const usedTracks = new Set();
+
+  const usedCandidates = new Set();
+
+  // F｜更新或恢復既有作品
+
+  for (const pair of pairs) {
+
+    if (
+
+      usedTracks.has(pair.track.id) ||
+
+      usedCandidates.has(pair.index)
+
+    ) continue;
+
+    const candidate = candidates[pair.index];
+
+    const track = pair.track;
+
+    const protectedPoints =
+
+      protectFeatureOwnership(
+
+        candidate,
+
+        track.id
+
+      );
+
+    if (
+
+      protectedPoints.length <
+
+        CONFIG.MIN_POINTS
+
+    ) {
+
+      continue;
+
+    }
+
+    const size = safeSizeUpdate(
+
+      track,
+
+      candidate
+
+    );
+
+    const recovering =
+
+      track.state === "occluded";
+
+    track.x = candidate.x;
+
+    track.y = candidate.y;
+
+    track.width = size.width;
+
+    track.height = size.height;
+
+    track.points = protectedPoints;
+
+    track.localConfidence =
+
+      protectedPoints.length /
+
+      CONFIG.MAX_POINTS;
+
+    track.confidence = candidate.confidence;
+
+    track.lastAISeen = candidate.lastAISeen;
+
+    track.lastSeen = now;
+
+    track.state = "detected";
+
+    if (recovering) {
+
+      track.vx = candidate.vx || 0;
+
+      track.vy = candidate.vy || 0;
+
+    }
+
+    usedTracks.add(track.id);
+
+    usedCandidates.add(pair.index);
+
+  }
+
+  // G｜處理尚未配對的新作品
+
+  const unmatched = candidates.filter(
+
+    (candidate, index) =>
+
+      !usedCandidates.has(index)
+
+  );
+
+  // H｜正常作品快速建立
+  // 可疑作品二次確認
+
+  confirmNewCandidates(
+
+    unmatched,
+
+    now
+
+  );
+
+  // I｜回傳追蹤結果
+
+  publish("detections");
+
+}
 
 
   /***********************************************
