@@ -3,7 +3,21 @@
 
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
+
+  const CONFIG = {
+
+    STORAGE_KEY: "mindspace-camera-v11",
+
+    WIDTH: 1280,
+
+    HEIGHT: 720,
+
+    FPS: 30,
+
+    VIDEO_TIMEOUT: 12000
+
+  };
 
   let THREE = null;
   let scene = null;
@@ -16,10 +30,12 @@
   let preview = null;
 
   let panel = null;
+  let deviceSelect = null;
   let startButton = null;
   let stopButton = null;
   let switchButton = null;
   let previewButton = null;
+  let refreshButton = null;
   let statusLabel = null;
 
   let initialized = false;
@@ -28,13 +44,103 @@
   let previewVisible = true;
 
   let generation = 0;
+  let deviceScanId = 0;
 
   let facingMode = "environment";
+
+  let devices = [];
+
+  let selectedDeviceId = "";
+
+  let activeDeviceId = "";
 
   let lastError = "";
 
   // ========================================
-  // 01｜攝影機狀態
+  // 01｜攝影機設定記憶
+  // ========================================
+
+  function loadPreference() {
+
+    try {
+
+      const raw = localStorage.getItem(
+        CONFIG.STORAGE_KEY
+      );
+
+      if (!raw) return;
+
+      const data = JSON.parse(raw);
+
+      selectedDeviceId =
+        typeof data.deviceId === "string"
+          ? data.deviceId
+          : "";
+
+      facingMode =
+        data.facingMode === "user"
+          ? "user"
+          : "environment";
+
+    } catch (error) {
+
+      console.warn(
+        "[Mindspace Camera] 無法讀取鏡頭設定",
+        error
+      );
+
+    }
+
+  }
+
+  function savePreference() {
+
+    try {
+
+      localStorage.setItem(
+
+        CONFIG.STORAGE_KEY,
+
+        JSON.stringify({
+
+          deviceId: selectedDeviceId,
+
+          facingMode: facingMode
+
+        })
+
+      );
+
+    } catch (error) {
+
+      console.warn(
+        "[Mindspace Camera] 無法儲存鏡頭設定",
+        error
+      );
+
+    }
+
+  }
+
+  // ========================================
+  // 02｜攝影機支援檢查
+  // ========================================
+
+  function isSupported() {
+
+    return Boolean(
+
+      navigator.mediaDevices &&
+
+      typeof navigator.mediaDevices
+        .getUserMedia === "function"
+
+    );
+
+  }
+
+  // ========================================
+  // 03｜狀態及按鈕
   // ========================================
 
   function setStatus(message) {
@@ -63,15 +169,43 @@
     previewButton.disabled =
       !running;
 
+    refreshButton.disabled =
+      starting;
+
+    deviceSelect.disabled =
+      starting;
+
     previewButton.textContent =
       previewVisible
         ? "隱藏影像"
         : "顯示影像";
 
+    const buttons = [
+
+      startButton,
+      stopButton,
+      switchButton,
+      previewButton,
+      refreshButton
+
+    ];
+
+    buttons.forEach(function (button) {
+
+      button.style.opacity =
+        button.disabled ? "0.45" : "1";
+
+      button.style.cursor =
+        button.disabled
+          ? "default"
+          : "pointer";
+
+    });
+
   }
 
   // ========================================
-  // 02｜建立攝影機介面
+  // 04｜建立攝影機介面
   // ========================================
 
   function createInterface() {
@@ -88,33 +222,67 @@
       "z-index:40",
       "display:flex",
       "flex-direction:column",
-      "gap:8px",
+      "gap:9px",
       "padding:12px",
+      "width:310px",
       "max-width:calc(100vw - 40px)",
       "border-radius:18px",
-      "background:rgba(255,255,255,.78)",
+      "background:rgba(255,255,255,.85)",
       "backdrop-filter:blur(12px)",
       "-webkit-backdrop-filter:blur(12px)",
       "font-family:Arial,sans-serif",
       "color:#41677b",
-      "box-shadow:0 4px 20px rgba(0,0,0,.05)"
+      "box-shadow:0 4px 20px rgba(0,0,0,.06)"
 
     ].join(";");
 
     const title = document.createElement("div");
 
-    title.textContent = "即時實體影像";
+    title.textContent =
+      "即時實體影像 · V1.1";
 
     title.style.cssText =
-
       "font-size:13px;font-weight:600";
 
     panel.appendChild(title);
 
+    const label = document.createElement("label");
+
+    label.textContent = "選擇攝影機";
+
+    label.htmlFor = "spatial-camera-select";
+
+    label.style.cssText =
+      "font-size:11px;opacity:.85";
+
+    panel.appendChild(label);
+
+    // 攝影機下拉選單
+
+    deviceSelect =
+      document.createElement("select");
+
+    deviceSelect.id =
+      "spatial-camera-select";
+
+    deviceSelect.style.cssText = [
+
+      "width:100%",
+      "padding:10px",
+      "border:1px solid rgba(65,103,123,.15)",
+      "border-radius:10px",
+      "background:white",
+      "color:#41677b",
+      "font-size:13px",
+      "outline:none"
+
+    ].join(";");
+
+    panel.appendChild(deviceSelect);
+
     const row = document.createElement("div");
 
     row.style.cssText =
-
       "display:flex;gap:5px;flex-wrap:wrap";
 
     function createButton(text) {
@@ -130,7 +298,7 @@
 
         "border:none",
         "border-radius:12px",
-        "padding:9px 12px",
+        "padding:9px 11px",
         "font-size:12px",
         "background:rgba(255,255,255,.95)",
         "color:#41677b",
@@ -151,20 +319,27 @@
       createButton("關閉鏡頭");
 
     switchButton =
-      createButton("切換鏡頭");
+      createButton("前後切換");
 
     previewButton =
       createButton("隱藏影像");
+
+    refreshButton =
+      createButton("重新偵測");
 
     panel.appendChild(row);
 
     statusLabel =
       document.createElement("div");
 
-    statusLabel.style.cssText =
+    statusLabel.style.cssText = [
 
-      "font-size:11px;max-width:280px;" +
-      "line-height:1.5;overflow-wrap:anywhere";
+      "font-size:11px",
+      "line-height:1.6",
+      "overflow-wrap:anywhere",
+      "white-space:pre-line"
+
+    ].join(";");
 
     statusLabel.textContent =
       "攝影機尚未開啟";
@@ -172,6 +347,8 @@
     panel.appendChild(statusLabel);
 
     document.body.appendChild(panel);
+
+    // 開啟鏡頭
 
     startButton.addEventListener(
 
@@ -185,6 +362,8 @@
 
     );
 
+    // 關閉鏡頭
+
     stopButton.addEventListener(
 
       "click",
@@ -197,19 +376,77 @@
 
     );
 
+    // 指定攝影機
+
+    deviceSelect.addEventListener(
+
+      "change",
+
+      async function () {
+
+        selectedDeviceId =
+          deviceSelect.value;
+
+        savePreference();
+
+        if (running) {
+
+          stop();
+
+          await start();
+
+        } else {
+
+          setStatus(
+            "已選擇攝影機，請開啟鏡頭"
+          );
+
+        }
+
+      }
+
+    );
+
+    // 前後鏡頭切換
+
     switchButton.addEventListener(
 
       "click",
 
       async function () {
 
+        const track = stream
+          ? stream.getVideoTracks()[0]
+          : null;
+
+        const settings =
+
+          track &&
+          typeof track.getSettings === "function"
+
+            ? track.getSettings()
+
+            : {};
+
+        const currentFacing =
+          settings.facingMode || facingMode;
+
         facingMode =
 
-          facingMode === "environment"
+          currentFacing === "environment"
 
             ? "user"
 
             : "environment";
+
+        // 清除指定裝置，
+        // 改以前後鏡頭方向選擇。
+
+        selectedDeviceId = "";
+
+        deviceSelect.value = "";
+
+        savePreference();
 
         stop();
 
@@ -218,6 +455,8 @@
       }
 
     );
+
+    // 顯示或隱藏影像
 
     previewButton.addEventListener(
 
@@ -241,12 +480,183 @@
 
     );
 
+    // 手動重新偵測裝置
+
+    refreshButton.addEventListener(
+
+      "click",
+
+      async function () {
+
+        const result =
+          await enumerateCameras();
+
+        if (result !== null) {
+
+          setStatus(
+
+            "已偵測到 " +
+
+            result.length +
+
+            " 個攝影機裝置"
+
+          );
+
+        }
+
+      }
+
+    );
+
+    renderDeviceOptions();
+
     refreshButtons();
 
   }
 
   // ========================================
-  // 03｜建立 Video 元件
+  // 05｜自動偵測所有攝影機
+  // ========================================
+
+  async function enumerateCameras() {
+
+    if (
+
+      !navigator.mediaDevices ||
+
+      typeof navigator.mediaDevices
+        .enumerateDevices !== "function"
+
+    ) {
+
+      return null;
+
+    }
+
+    const scanId = ++deviceScanId;
+
+    try {
+
+      const allDevices =
+
+        await navigator.mediaDevices
+          .enumerateDevices();
+
+      if (scanId !== deviceScanId) {
+
+        return null;
+
+      }
+
+      devices = allDevices.filter(
+
+        function (device) {
+
+          return device.kind === "videoinput";
+
+        }
+
+      );
+
+      renderDeviceOptions();
+
+      return devices.slice();
+
+    } catch (error) {
+
+      console.warn(
+
+        "[Mindspace Camera] 裝置偵測失敗",
+
+        error
+
+      );
+
+      return null;
+
+    }
+
+  }
+
+  // ========================================
+  // 06｜攝影機名稱與選單
+  // ========================================
+
+  function renderDeviceOptions() {
+
+    if (!deviceSelect) return;
+
+    deviceSelect.innerHTML = "";
+
+    const autoOption =
+      document.createElement("option");
+
+    autoOption.value = "";
+
+    autoOption.textContent =
+
+      facingMode === "environment"
+
+        ? "自動選擇（後置優先）"
+
+        : "自動選擇（前置優先）";
+
+    deviceSelect.appendChild(autoOption);
+
+    let count = 0;
+
+    devices.forEach(function (device) {
+
+      // 尚未授權時，
+      // 部分瀏覽器不會提供 deviceId。
+
+      if (!device.deviceId) return;
+
+      count++;
+
+      const option =
+        document.createElement("option");
+
+      option.value = device.deviceId;
+
+      option.textContent =
+
+        device.label ||
+
+        "攝影機 " + count;
+
+      deviceSelect.appendChild(option);
+
+    });
+
+    const preferredId =
+      selectedDeviceId || activeDeviceId;
+
+    const exists = devices.some(
+
+      function (device) {
+
+        return (
+
+          device.deviceId &&
+
+          device.deviceId === preferredId
+
+        );
+
+      }
+
+    );
+
+    deviceSelect.value =
+
+      exists ? preferredId : "";
+
+  }
+
+  // ========================================
+  // 07｜建立 Video 元件
   // ========================================
 
   function createVideo() {
@@ -264,18 +674,15 @@
     video.playsInline = true;
 
     video.setAttribute(
-      "playsinline",
-      ""
+      "playsinline", ""
     );
 
     video.setAttribute(
-      "webkit-playsinline",
-      ""
+      "webkit-playsinline", ""
     );
 
     video.setAttribute(
-      "muted",
-      ""
+      "muted", ""
     );
 
     video.style.cssText = [
@@ -292,10 +699,18 @@
 
     document.body.appendChild(video);
 
+    video.addEventListener(
+
+      "resize",
+
+      updatePreviewLayout
+
+    );
+
   }
 
   // ========================================
-  // 04｜等待攝影機影像
+  // 08｜等待影像準備完成
   // ========================================
 
   function waitForVideo(activeGeneration) {
@@ -310,11 +725,15 @@
         function check() {
 
           if (
+
             activeGeneration !== generation
+
           ) {
 
             reject(
+
               new Error("攝影機啟動已取消")
+
             );
 
             return;
@@ -339,8 +758,9 @@
 
           if (
 
-            performance.now() -
-            startTime > 12000
+            performance.now() - startTime >
+
+            CONFIG.VIDEO_TIMEOUT
 
           ) {
 
@@ -369,7 +789,136 @@
   }
 
   // ========================================
-  // 05｜建立即時影像材質
+  // 09｜建立攝影機請求參數
+  // ========================================
+
+  function buildConstraints(deviceId) {
+
+    const videoConstraints = {
+
+      width: {
+
+        ideal: CONFIG.WIDTH
+
+      },
+
+      height: {
+
+        ideal: CONFIG.HEIGHT
+
+      },
+
+      frameRate: {
+
+        ideal: CONFIG.FPS,
+
+        max: CONFIG.FPS
+
+      }
+
+    };
+
+    if (deviceId) {
+
+      // 指定 USB 或其他攝影機。
+
+      videoConstraints.deviceId = {
+
+        exact: deviceId
+
+      };
+
+    } else {
+
+      // 手機與平板前後鏡頭。
+
+      videoConstraints.facingMode = {
+
+        ideal: facingMode
+
+      };
+
+    }
+
+    return {
+
+      audio: false,
+
+      video: videoConstraints
+
+    };
+
+  }
+
+  // ========================================
+  // 10｜取得攝影機串流
+  // ========================================
+
+  async function requestStream(activeGeneration) {
+
+    const requestedId = selectedDeviceId;
+
+    try {
+
+      return await navigator.mediaDevices
+        .getUserMedia(
+
+          buildConstraints(requestedId)
+
+        );
+
+    } catch (error) {
+
+      if (activeGeneration !== generation) {
+
+        throw error;
+
+      }
+
+      // 上次記憶的裝置已不存在，
+      // 改用自動選擇模式。
+
+      const unavailable =
+
+        error.name === "NotFoundError" ||
+
+        error.name === "OverconstrainedError" ||
+
+        error.name === "DevicesNotFoundError";
+
+      if (requestedId && unavailable) {
+
+        selectedDeviceId = "";
+
+        savePreference();
+
+        renderDeviceOptions();
+
+        setStatus(
+
+          "原本的攝影機無法使用，" +
+
+          "正在自動選擇其他鏡頭..."
+
+        );
+
+        return await navigator.mediaDevices
+          .getUserMedia(
+
+            buildConstraints("")
+
+          );
+
+      }
+
+      throw error;
+
+    }
+
+  }
+
+  // ========================================
+  // 11｜建立即時影像材質
   // ========================================
 
   function createVideoTexture() {
@@ -399,7 +948,7 @@
   }
 
   // ========================================
-  // 06｜建立 Three.js 影像預覽
+  // 12｜建立 Three.js 影像預覽
   // ========================================
 
   function createPreview() {
@@ -427,6 +976,7 @@
     preview = new THREE.Mesh(
 
       geometry,
+
       material
 
     );
@@ -440,10 +990,6 @@
 
     preview.visible = previewVisible;
 
-    // 預覽固定在攝影機視野內。
-    // 切換立體與俯視視角時，
-    // 預覽仍然維持相同位置。
-
     camera.add(preview);
 
     updatePreviewLayout();
@@ -451,31 +997,68 @@
   }
 
   // ========================================
-  // 07｜影像比例及畫面位置
+  // 13｜自動適應不同影像比例
   // ========================================
 
   function updatePreviewLayout() {
 
-    if (!preview || !video) return;
+    if (!preview || !video || !camera) {
 
-    if (!video.videoWidth) return;
+      return;
+
+    }
+
+    if (!video.videoWidth || !video.videoHeight) {
+
+      return;
+
+    }
 
     const distance = 10;
 
-    const fovRadians =
-      THREE.MathUtils.degToRad(camera.fov);
+    let viewWidth = 0;
 
-    const viewHeight =
+    let viewHeight = 0;
 
-      2 *
+    if (camera.isOrthographicCamera) {
 
-      Math.tan(fovRadians / 2) *
+      viewWidth =
 
-      distance;
+        (camera.right - camera.left) /
 
-    const viewWidth =
+        camera.zoom;
 
-      viewHeight * camera.aspect;
+      viewHeight =
+
+        (camera.top - camera.bottom) /
+
+        camera.zoom;
+
+    } else {
+
+      const fov =
+
+        typeof camera.getEffectiveFOV === "function"
+
+          ? camera.getEffectiveFOV()
+
+          : camera.fov;
+
+      const fovRadians =
+        THREE.MathUtils.degToRad(fov);
+
+      viewHeight =
+
+        2 *
+
+        Math.tan(fovRadians / 2) *
+
+        distance;
+
+      viewWidth =
+        viewHeight * camera.aspect;
+
+    }
 
     const videoAspect =
 
@@ -483,7 +1066,7 @@
 
       video.videoHeight;
 
-    let width = Math.min(
+    const width = Math.min(
 
       viewWidth * 0.34,
 
@@ -491,7 +1074,7 @@
 
     );
 
-    let height = width / videoAspect;
+    const height = width / videoAspect;
 
     const margin =
       viewHeight * 0.035;
@@ -499,12 +1082,12 @@
     preview.scale.set(
 
       width,
+
       height,
+
       1
 
     );
-
-    // 固定於左下方，避開右上控制面板。
 
     preview.position.set(
 
@@ -523,7 +1106,7 @@
   }
 
   // ========================================
-  // 08｜移除預覽
+  // 14｜移除影像預覽
   // ========================================
 
   function removePreview() {
@@ -545,31 +1128,21 @@
   }
 
   // ========================================
-  // 09｜開啟攝影機
+  // 15｜開啟攝影機
   // ========================================
 
   async function start() {
 
     if (!initialized) return false;
 
-    if (starting || running) {
+    if (starting || running) return false;
 
-      return false;
-
-    }
-
-    if (
-
-      !navigator.mediaDevices ||
-
-      typeof navigator.mediaDevices
-        .getUserMedia !== "function"
-
-    ) {
+    if (!isSupported()) {
 
       setStatus(
 
         "目前瀏覽器不支援攝影機，" +
+
         "請使用 HTTPS 網頁。"
 
       );
@@ -582,8 +1155,7 @@
 
     lastError = "";
 
-    const activeGeneration =
-      ++generation;
+    const activeGeneration = ++generation;
 
     setStatus("正在開啟攝影機...");
 
@@ -593,53 +1165,16 @@
 
     try {
 
-      newStream =
+      newStream = await requestStream(
 
-        await navigator.mediaDevices
-          .getUserMedia({
+        activeGeneration
 
-            audio: false,
+      );
 
-            video: {
+      // 防止關閉後，
+      // 延遲回傳的串流重新啟動。
 
-              facingMode: {
-
-                ideal: facingMode
-
-              },
-
-              width: {
-
-                ideal: 1280
-
-              },
-
-              height: {
-
-                ideal: 720
-
-              },
-
-              frameRate: {
-
-                ideal: 30,
-
-                max: 30
-
-              }
-
-            }
-
-          });
-
-      // 避免關閉攝影機後，
-      // 延遲回傳的影像重新啟動。
-
-      if (
-
-        activeGeneration !== generation
-
-      ) {
+      if (activeGeneration !== generation) {
 
         newStream.getTracks().forEach(
 
@@ -662,14 +1197,12 @@
       await video.play();
 
       await waitForVideo(
+
         activeGeneration
+
       );
 
-      if (
-
-        activeGeneration !== generation
-
-      ) {
+      if (activeGeneration !== generation) {
 
         return false;
 
@@ -681,12 +1214,58 @@
 
       createPreview();
 
+      const videoTrack =
+        stream.getVideoTracks()[0];
+
+      let settings = {};
+
+      if (
+
+        videoTrack &&
+
+        typeof videoTrack.getSettings === "function"
+
+      ) {
+
+        settings = videoTrack.getSettings();
+
+      }
+
+      activeDeviceId =
+
+        settings.deviceId ||
+
+        selectedDeviceId ||
+
+        "";
+
+      if (activeDeviceId) {
+
+        selectedDeviceId =
+          activeDeviceId;
+
+      }
+
+      if (
+
+        settings.facingMode === "user" ||
+
+        settings.facingMode === "environment"
+
+      ) {
+
+        facingMode =
+          settings.facingMode;
+
+      }
+
+      savePreference();
+
       running = true;
 
       starting = false;
 
-      const videoTrack =
-        stream.getVideoTracks()[0];
+      // 偵測鏡頭中斷或外接裝置拔除。
 
       if (videoTrack) {
 
@@ -705,8 +1284,14 @@
               stop();
 
               setStatus(
-                "攝影機連線已中斷"
+
+                "攝影機已中斷或被拔除，" +
+
+                "請重新選擇鏡頭。"
+
               );
+
+              enumerateCameras();
 
             }
 
@@ -716,19 +1301,47 @@
 
       }
 
-      setStatus(
+      const deviceName =
 
-        "即時影像已連線 · " +
+        videoTrack && videoTrack.label
+
+          ? videoTrack.label
+
+          : "攝影機";
+
+      const fps =
+
+        typeof settings.frameRate === "number"
+
+          ? Math.round(settings.frameRate)
+
+          : null;
+
+      let message =
+
+        "即時影像已連線\n" +
+
+        deviceName + "\n" +
 
         video.videoWidth +
 
         " × " +
 
-        video.videoHeight
+        video.videoHeight;
 
-      );
+      if (fps !== null) {
+
+        message += " · " + fps + " FPS";
+
+      }
+
+      setStatus(message);
 
       refreshButtons();
+
+      // 授權完成後重新取得完整裝置名稱。
+
+      enumerateCameras();
 
       window.dispatchEvent(
 
@@ -744,7 +1357,11 @@
 
               height: video.videoHeight,
 
-              facingMode: facingMode
+              facingMode: facingMode,
+
+              deviceId: activeDeviceId,
+
+              deviceName: deviceName
 
             }
 
@@ -758,11 +1375,7 @@
 
     } catch (error) {
 
-      if (
-
-        activeGeneration !== generation
-
-      ) {
+      if (activeGeneration !== generation) {
 
         return false;
 
@@ -779,17 +1392,23 @@
       stop();
 
       lastError =
-        error.message || String(error);
+
+        error.message ||
+
+        String(error);
 
       if (
 
-        error.name === "NotAllowedError"
+        error.name === "NotAllowedError" ||
+
+        error.name === "PermissionDeniedError"
 
       ) {
 
         setStatus(
 
           "攝影機權限未開啟，" +
+
           "請允許瀏覽器使用鏡頭。"
 
         );
@@ -801,7 +1420,9 @@
       ) {
 
         setStatus(
+
           "找不到可使用的攝影機"
+
         );
 
       } else if (
@@ -812,7 +1433,23 @@
 
         setStatus(
 
-          "攝影機可能正在被其他程式使用"
+          "攝影機無法讀取，" +
+
+          "可能正在被其他程式使用。"
+
+        );
+
+      } else if (
+
+        error.name === "OverconstrainedError"
+
+      ) {
+
+        setStatus(
+
+          "攝影機不支援目前設定，" +
+
+          "請選擇其他鏡頭。"
 
         );
 
@@ -835,7 +1472,7 @@
   }
 
   // ========================================
-  // 10｜關閉攝影機
+  // 16｜關閉攝影機
   // ========================================
 
   function stop() {
@@ -880,14 +1517,20 @@
 
     }
 
+    activeDeviceId = "";
+
     setStatus("攝影機已關閉");
 
     refreshButtons();
 
+    renderDeviceOptions();
+
     window.dispatchEvent(
 
       new CustomEvent(
+
         "mindspace:camera-stopped"
+
       )
 
     );
@@ -895,12 +1538,107 @@
   }
 
   // ========================================
-  // 11｜即時影像擷取接口
+  // 17｜攝影機裝置變更偵測
   // ========================================
 
-  // 未來提供給背景分離、Roboflow、
-  // OpenAI 角色辨識等模組。
-  // 本身不會呼叫任何 AI API。
+  async function handleDeviceChange() {
+
+    const activeGeneration = generation;
+
+    const result = await enumerateCameras();
+
+    if (result === null) return;
+
+    if (activeGeneration !== generation) return;
+
+    if (running && stream) {
+
+      const track = stream.getVideoTracks()[0];
+
+      const hasDeviceIds = result.some(
+
+        function (device) {
+
+          return Boolean(device.deviceId);
+
+        }
+
+      );
+
+      const activeExists = result.some(
+
+        function (device) {
+
+          return device.deviceId === activeDeviceId;
+
+        }
+
+      );
+
+      const disconnected =
+
+        !track ||
+
+        track.readyState === "ended" ||
+
+        (
+
+          activeDeviceId &&
+
+          hasDeviceIds &&
+
+          !activeExists
+
+        );
+
+      if (disconnected) {
+
+        stop();
+
+        setStatus(
+
+          "使用中的攝影機已拔除，" +
+
+          "請選擇其他鏡頭。"
+
+        );
+
+        return;
+
+      }
+
+    }
+
+    // 新增攝影機時只更新選單，
+    // 不自動中斷目前的創作。
+
+    if (!running && !starting) {
+
+      setStatus(
+
+        "攝影機裝置已更新 · " +
+
+        result.length +
+
+        " 個裝置"
+
+      );
+
+    }
+
+  }
+
+  // ========================================
+  // 18｜即時影像擷取接口
+  // ========================================
+
+  // 未來提供給：
+  // 1. 即時背景分離
+  // 2. Roboflow 多作品追蹤
+  // 3. OpenAI 角色辨識
+  // 4. 特殊能力附著
+  //
+  // 此函式本身不呼叫任何 AI API。
 
   function captureFrame(targetCanvas) {
 
@@ -910,7 +1648,11 @@
 
       !video ||
 
-      video.readyState < 2
+      video.readyState < 2 ||
+
+      !video.videoWidth ||
+
+      !video.videoHeight
 
     ) {
 
@@ -924,12 +1666,19 @@
 
       document.createElement("canvas");
 
-    canvas.width = video.videoWidth;
+    if (canvas.width !== video.videoWidth) {
 
-    canvas.height = video.videoHeight;
+      canvas.width = video.videoWidth;
 
-    const ctx =
-      canvas.getContext("2d");
+    }
+
+    if (canvas.height !== video.videoHeight) {
+
+      canvas.height = video.videoHeight;
+
+    }
+
+    const ctx = canvas.getContext("2d");
 
     if (!ctx) return null;
 
@@ -952,7 +1701,7 @@
   }
 
   // ========================================
-  // 12｜取得影像來源
+  // 19｜取得攝影機來源
   // ========================================
 
   function getVideo() {
@@ -967,7 +1716,87 @@
 
   }
 
+  function getStream() {
+
+    return stream;
+
+  }
+
+  function getDevices() {
+
+    return devices.map(
+
+      function (device) {
+
+        return {
+
+          deviceId: device.deviceId,
+
+          label: device.label,
+
+          kind: device.kind
+
+        };
+
+      }
+
+    );
+
+  }
+
+  // ========================================
+  // 20｜指定攝影機接口
+  // ========================================
+
+  async function selectDevice(deviceId) {
+
+    if (starting) return false;
+
+    selectedDeviceId =
+
+      typeof deviceId === "string"
+
+        ? deviceId
+
+        : "";
+
+    savePreference();
+
+    renderDeviceOptions();
+
+    if (running) {
+
+      stop();
+
+      return await start();
+
+    }
+
+    return true;
+
+  }
+
+  // ========================================
+  // 21｜取得攝影機狀態
+  // ========================================
+
   function getStatus() {
+
+    const track = stream
+
+      ? stream.getVideoTracks()[0]
+
+      : null;
+
+    const settings =
+
+      track &&
+
+      typeof track.getSettings === "function"
+
+        ? track.getSettings()
+
+        : {};
 
     return {
 
@@ -982,6 +1811,16 @@
       previewVisible: previewVisible,
 
       facingMode: facingMode,
+
+      selectedDeviceId: selectedDeviceId,
+
+      activeDeviceId: activeDeviceId,
+
+      deviceName:
+
+        track ? track.label : "",
+
+      deviceCount: devices.length,
 
       width:
 
@@ -999,6 +1838,10 @@
 
           : 0,
 
+      frameRate:
+
+        settings.frameRate || 0,
+
       lastError: lastError
 
     };
@@ -1006,7 +1849,7 @@
   }
 
   // ========================================
-  // 13｜初始化模組
+  // 22｜初始化模組
   // ========================================
 
   function init(options) {
@@ -1043,14 +1886,13 @@
 
     renderer = options.renderer;
 
-    // Three.js 攝影機必須位於場景中，
-    // 才能渲染附著於攝影機的預覽物件。
-
     if (!camera.parent) {
 
       scene.add(camera);
 
     }
+
+    loadPreference();
 
     createVideo();
 
@@ -1080,7 +1922,47 @@
 
     );
 
+    window.addEventListener(
+
+      "pageshow",
+
+      function (event) {
+
+        if (event.persisted) {
+
+          enumerateCameras();
+
+        }
+
+      }
+
+    );
+
+    // 支援 devicechange 的瀏覽器
+    // 可自動偵測 USB 攝影機插拔。
+
+    if (
+
+      navigator.mediaDevices &&
+
+      typeof navigator.mediaDevices
+        .addEventListener === "function"
+
+    ) {
+
+      navigator.mediaDevices.addEventListener(
+
+        "devicechange",
+
+        handleDeviceChange
+
+      );
+
+    }
+
     initialized = true;
+
+    enumerateCameras();
 
     console.log(
 
@@ -1095,7 +1977,7 @@
   }
 
   // ========================================
-  // 14｜公開模組接口
+  // 23｜公開模組接口
   // ========================================
 
   window.MindspaceSpatialCamera = {
@@ -1112,7 +1994,15 @@
 
     getTexture: getTexture,
 
+    getStream: getStream,
+
+    getDevices: getDevices,
+
     getStatus: getStatus,
+
+    selectDevice: selectDevice,
+
+    refreshDevices: enumerateCameras,
 
     captureFrame: captureFrame,
 
