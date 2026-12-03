@@ -1,0 +1,951 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1.0">
+
+  <title>Mindspace | 3D World Test</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #b5ddf5;
+      font-family: Arial, sans-serif;
+    }
+
+    #world {
+      position: fixed;
+      inset: 0;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #header {
+      position: fixed;
+      top: 24px;
+      left: 28px;
+      z-index: 10;
+      color: #35566c;
+      pointer-events: none;
+    }
+
+    #header h1 {
+      margin: 0;
+      font-size: 25px;
+      letter-spacing: 5px;
+      font-weight: 500;
+    }
+
+    #header p {
+      font-size: 12px;
+      letter-spacing: 2px;
+      opacity: 0.75;
+    }
+
+    #controls {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      z-index: 20;
+      padding: 8px;
+      border-radius: 24px;
+      background: rgba(255,255,255,0.65);
+      backdrop-filter: blur(12px);
+    }
+
+    button {
+      border: 0;
+      border-radius: 18px;
+      padding: 12px 18px;
+      background: rgba(255,255,255,0.9);
+      color: #456275;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button:active {
+      transform: scale(0.96);
+    }
+
+    #status {
+      position: fixed;
+      right: 20px;
+      top: 20px;
+      font-size: 12px;
+      color: #35566c;
+      background: rgba(255,255,255,0.7);
+      padding: 10px 14px;
+      border-radius: 12px;
+      z-index: 30;
+    }
+
+    @media (max-width: 600px) {
+      #header {
+        top: 18px;
+        left: 18px;
+      }
+
+      #header h1 {
+        font-size: 19px;
+      }
+
+      #controls {
+        width: max-content;
+        max-width: 96%;
+      }
+
+      button {
+        padding: 10px 12px;
+      }
+
+      #status {
+        top: 75px;
+        right: 12px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="world"></div>
+
+  <div id="header">
+    <h1>MINDSPACE</h1>
+    <p>心智小宇宙 · DAY 4</p>
+  </div>
+
+  <div id="status">
+    正在建立心智世界...
+  </div>
+
+  <div id="controls">
+    <button id="perspective">
+      立體視角
+    </button>
+
+    <button id="overhead">
+      俯視視角
+    </button>
+
+    <button id="fullscreen">
+      全螢幕
+    </button>
+  </div>
+
+  <script type="module">
+
+    const status = document.getElementById("status");
+
+    async function initialize() {
+
+      // ========================================
+      // 01｜載入 Three.js
+      // ========================================
+
+      const THREE = await import(
+        "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js"
+      );
+
+      const container =
+        document.getElementById("world");
+
+      // ========================================
+      // 02｜建立世界
+      // ========================================
+
+      const scene = new THREE.Scene();
+
+      scene.background =
+        new THREE.Color("#b5ddf5");
+
+      scene.fog = new THREE.Fog(
+        "#c7e7f5",
+        45,
+        140
+      );
+
+      // ========================================
+      // 03｜攝影機
+      // ========================================
+
+      const camera =
+        new THREE.PerspectiveCamera(
+          48,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          250
+        );
+
+      camera.position.set(0, 15, 25);
+
+      const targetPosition =
+        new THREE.Vector3(0, 15, 25);
+
+      const lookTarget =
+        new THREE.Vector3(0, 0, -5);
+
+      const desiredLook =
+        lookTarget.clone();
+
+      camera.lookAt(lookTarget);
+
+      // ========================================
+      // 04｜渲染器
+      // ========================================
+
+      const renderer =
+        new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: false,
+          powerPreference: "high-performance"
+        });
+
+      renderer.setSize(
+        window.innerWidth,
+        window.innerHeight
+      );
+
+      renderer.setPixelRatio(
+        Math.min(window.devicePixelRatio || 1, 1.5)
+      );
+
+      renderer.outputColorSpace =
+        THREE.SRGBColorSpace;
+
+      renderer.toneMapping =
+        THREE.ACESFilmicToneMapping;
+
+      renderer.toneMappingExposure = 1.15;
+
+      renderer.shadowMap.enabled = true;
+
+      renderer.shadowMap.type =
+        THREE.PCFSoftShadowMap;
+
+      container.appendChild(
+        renderer.domElement
+      );
+
+      // ========================================
+      // 05｜自然光線
+      // ========================================
+
+      const ambient =
+        new THREE.HemisphereLight(
+          "#e5f4ff",
+          "#8ba66c",
+          2.0
+        );
+
+      scene.add(ambient);
+
+      const sun =
+        new THREE.DirectionalLight(
+          "#fff2d4",
+          3.0
+        );
+
+      sun.position.set(-18, 30, 12);
+
+      sun.castShadow = true;
+
+      sun.shadow.mapSize.set(1024, 1024);
+
+      sun.shadow.camera.left = -35;
+      sun.shadow.camera.right = 35;
+      sun.shadow.camera.top = 35;
+      sun.shadow.camera.bottom = -35;
+
+      sun.shadow.camera.near = 0.5;
+      sun.shadow.camera.far = 100;
+
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.04;
+
+      scene.add(sun);
+
+      // ========================================
+      // 06｜天空漸層
+      // ========================================
+
+      const skyGeometry =
+        new THREE.SphereGeometry(
+          180, 32, 20
+        );
+
+      const skyMaterial =
+        new THREE.ShaderMaterial({
+
+          uniforms: {
+            topColor: {
+              value: new THREE.Color("#65b5eb")
+            },
+
+            bottomColor: {
+              value: new THREE.Color("#edfaff")
+            }
+          },
+
+          vertexShader: `
+            varying vec3 vPosition;
+
+            void main() {
+
+              vPosition = position;
+
+              gl_Position =
+                projectionMatrix *
+                modelViewMatrix *
+                vec4(position, 1.0);
+            }
+          `,
+
+          fragmentShader: `
+            uniform vec3 topColor;
+            uniform vec3 bottomColor;
+
+            varying vec3 vPosition;
+
+            void main() {
+
+              float h =
+                normalize(vPosition).y;
+
+              float gradient =
+                pow(max(h, 0.0), 0.65);
+
+              vec3 color = mix(
+                bottomColor,
+                topColor,
+                gradient
+              );
+
+              gl_FragColor =
+                vec4(color, 1.0);
+
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
+            }
+          `,
+
+          side: THREE.BackSide,
+          depthWrite: false
+        });
+
+      const sky = new THREE.Mesh(
+        skyGeometry,
+        skyMaterial
+      );
+
+      scene.add(sky);
+
+      // ========================================
+      // 07｜立體草地
+      // ========================================
+
+      const groundGeometry =
+        new THREE.PlaneGeometry(
+          240, 240
+        );
+
+      const groundMaterial =
+        new THREE.MeshStandardMaterial({
+          color: "#a8d58b",
+          roughness: 0.95,
+          metalness: 0
+        });
+
+      const ground =
+        new THREE.Mesh(
+          groundGeometry,
+          groundMaterial
+        );
+
+      ground.rotation.x =
+        -Math.PI / 2;
+
+      ground.receiveShadow = true;
+
+      scene.add(ground);
+
+      // ========================================
+      // 08｜遠方山丘
+      // ========================================
+
+      const hillGeometry =
+        new THREE.SphereGeometry(
+          1, 32, 20
+        );
+
+      function createHill(
+        x, z, width, height, depth, color
+      ) {
+
+        const material =
+          new THREE.MeshStandardMaterial({
+            color: color,
+            roughness: 1
+          });
+
+        const hill = new THREE.Mesh(
+          hillGeometry,
+          material
+        );
+
+        hill.position.set(x, -0.6, z);
+
+        hill.scale.set(
+          width,
+          height,
+          depth
+        );
+
+        hill.receiveShadow = true;
+
+        scene.add(hill);
+
+        return hill;
+      }
+
+      createHill(
+        -28, -42, 22, 10, 15,
+        "#9dc9a0"
+      );
+
+      createHill(
+        1, -55, 24, 13, 17,
+        "#b3d4b0"
+      );
+
+      createHill(
+        31, -45, 23, 11, 15,
+        "#94c7a1"
+      );
+
+      createHill(
+        -36, -24, 15, 6, 11,
+        "#92c78d"
+      );
+
+      createHill(
+        37, -27, 16, 7, 12,
+        "#a0cf94"
+      );
+
+      // ========================================
+      // 09｜立體雲朵
+      // ========================================
+
+      const clouds = [];
+
+      const cloudGeometry =
+        new THREE.SphereGeometry(
+          1, 24, 16
+        );
+
+      const cloudMaterial =
+        new THREE.MeshStandardMaterial({
+          color: "#ffffff",
+          roughness: 1,
+          emissive: "#c8dff5",
+          emissiveIntensity: 0.12
+        });
+
+      function createCloud(
+        x, y, z, size, speed
+      ) {
+
+        const group = new THREE.Group();
+
+        const shapes = [
+          [-1.8, 0, 0, 1.5, 0.9, 1.1],
+          [-0.7, 0.6, 0, 1.4, 1.4, 1.2],
+          [0.8, 0.8, 0, 1.7, 1.5, 1.3],
+          [2.1, 0, 0, 1.4, 0.9, 1.0],
+          [0, -0.25, 0.2, 2.4, 0.75, 1.2]
+        ];
+
+        for (const shape of shapes) {
+
+          const puff =
+            new THREE.Mesh(
+              cloudGeometry,
+              cloudMaterial
+            );
+
+          puff.position.set(
+            shape[0],
+            shape[1],
+            shape[2]
+          );
+
+          puff.scale.set(
+            shape[3],
+            shape[4],
+            shape[5]
+          );
+
+          group.add(puff);
+        }
+
+        group.position.set(x, y, z);
+
+        group.scale.setScalar(size);
+
+        scene.add(group);
+
+        clouds.push({
+          object: group,
+          speed: speed
+        });
+      }
+
+      createCloud(-28, 16, -30, 1.8, 0.45);
+      createCloud(-8, 21, -48, 2.2, 0.35);
+      createCloud(19, 18, -37, 1.7, 0.55);
+      createCloud(40, 25, -58, 2.5, 0.3);
+      createCloud(-48, 25, -65, 2.1, 0.4);
+      createCloud(7, 13, -23, 1.0, 0.3);
+
+      // ========================================
+      // 10｜草地細節
+      // ========================================
+
+      const grassCount = 380;
+
+      const grassGeometry =
+        new THREE.ConeGeometry(
+          0.12, 0.6, 3
+        );
+
+      const grassMaterial =
+        new THREE.MeshStandardMaterial({
+          color: "#78b77a",
+          roughness: 1
+        });
+
+      const grass =
+        new THREE.InstancedMesh(
+          grassGeometry,
+          grassMaterial,
+          grassCount
+        );
+
+      const dummy = new THREE.Object3D();
+
+      const grassColor =
+        new THREE.Color();
+
+      for (let i = 0; i < grassCount; i++) {
+
+        let x =
+          (Math.random() - 0.5) * 80;
+
+        let z =
+          (Math.random() - 0.5) * 70;
+
+        // 保留中央創作區域
+
+        if (
+          Math.abs(x) < 13 &&
+          z > -13 &&
+          z < 13
+        ) {
+
+          x += x < 0 ? -14 : 14;
+        }
+
+        const size =
+          0.5 + Math.random() * 0.9;
+
+        dummy.position.set(
+          x, 0.3 * size, z
+        );
+
+        dummy.rotation.set(
+          0.08,
+          Math.random() * Math.PI,
+          (Math.random() - 0.5) * 0.3
+        );
+
+        dummy.scale.set(
+          size,
+          size,
+          size
+        );
+
+        dummy.updateMatrix();
+
+        grass.setMatrixAt(
+          i,
+          dummy.matrix
+        );
+
+        grassColor.setHSL(
+          0.25 + Math.random() * 0.06,
+          0.35,
+          0.42 + Math.random() * 0.15
+        );
+
+        grass.setColorAt(
+          i,
+          grassColor
+        );
+      }
+
+      grass.instanceMatrix.needsUpdate = true;
+
+      if (grass.instanceColor) {
+        grass.instanceColor.needsUpdate = true;
+      }
+
+      grass.receiveShadow = true;
+
+      scene.add(grass);
+
+      // ========================================
+      // 11｜環境漂浮光點
+      // ========================================
+
+      const particleCount = 65;
+
+      const particlePositions =
+        new Float32Array(
+          particleCount * 3
+        );
+
+      const particleBase = [];
+
+      for (
+        let i = 0;
+        i < particleCount;
+        i++
+      ) {
+
+        const x =
+          (Math.random() - 0.5) * 42;
+
+        const y =
+          0.3 + Math.random() * 3;
+
+        const z =
+          (Math.random() - 0.5) * 40;
+
+        particleBase.push({
+          x: x,
+          y: y,
+          z: z,
+          phase: Math.random() * 6.28
+        });
+
+        particlePositions[i * 3] = x;
+        particlePositions[i * 3 + 1] = y;
+        particlePositions[i * 3 + 2] = z;
+      }
+
+      const particleGeometry =
+        new THREE.BufferGeometry();
+
+      particleGeometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(
+          particlePositions,
+          3
+        )
+      );
+
+      const particleMaterial =
+        new THREE.PointsMaterial({
+          color: "#fff7c4",
+          size: 0.075,
+          transparent: true,
+          opacity: 0.7,
+          depthWrite: false,
+          sizeAttenuation: true
+        });
+
+      const particles =
+        new THREE.Points(
+          particleGeometry,
+          particleMaterial
+        );
+
+      scene.add(particles);
+
+      // ========================================
+      // 12｜視角切換
+      // ========================================
+
+      document
+        .getElementById("perspective")
+        .addEventListener("click", function () {
+
+          targetPosition.set(
+            0, 15, 25
+          );
+
+          desiredLook.set(
+            0, 0, -5
+          );
+        });
+
+      document
+        .getElementById("overhead")
+        .addEventListener("click", function () {
+
+          targetPosition.set(
+            0, 36, 0.1
+          );
+
+          desiredLook.set(
+            0, 0, 0
+          );
+        });
+
+      // ========================================
+      // 13｜全螢幕
+      // ========================================
+
+      document
+        .getElementById("fullscreen")
+        .addEventListener("click", async function () {
+
+          try {
+
+            if (document.fullscreenElement) {
+
+              await document.exitFullscreen();
+
+            } else if (
+              document.documentElement.requestFullscreen
+            ) {
+
+              await document
+                .documentElement
+                .requestFullscreen();
+
+            } else if (
+              document.documentElement
+                .webkitRequestFullscreen
+            ) {
+
+              document.documentElement
+                .webkitRequestFullscreen();
+
+            } else {
+
+              status.textContent =
+                "此瀏覽器不支援網頁全螢幕";
+            }
+
+          } catch (error) {
+
+            status.textContent =
+              "全螢幕暫時無法使用";
+          }
+        });
+
+      // ========================================
+      // 14｜視窗尺寸調整
+      // ========================================
+
+      function resize() {
+
+        camera.aspect =
+          window.innerWidth /
+          window.innerHeight;
+
+        camera.updateProjectionMatrix();
+
+        renderer.setSize(
+          window.innerWidth,
+          window.innerHeight
+        );
+      }
+
+      window.addEventListener(
+        "resize",
+        resize
+      );
+
+      // ========================================
+      // 15｜WebGL 狀態
+      // ========================================
+
+      renderer.domElement.addEventListener(
+        "webglcontextlost",
+        function (event) {
+
+          event.preventDefault();
+
+          status.textContent =
+            "3D 渲染暫時中斷";
+        }
+      );
+
+      renderer.domElement.addEventListener(
+        "webglcontextrestored",
+        function () {
+
+          status.textContent =
+            "3D 渲染已恢復";
+        }
+      );
+
+      // ========================================
+      // 16｜即時動畫
+      // ========================================
+
+      let lastTime = performance.now();
+
+      let elapsed = 0;
+
+      let frames = 0;
+
+      let fpsStart = lastTime;
+
+      function animate(now) {
+
+        requestAnimationFrame(animate);
+
+        const dt = Math.min(
+          (now - lastTime) / 1000,
+          0.05
+        );
+
+        lastTime = now;
+
+        if (document.hidden) {
+          return;
+        }
+
+        elapsed += dt;
+
+        // 攝影機平滑移動
+
+        const smoothing =
+          1 - Math.exp(-3.5 * dt);
+
+        camera.position.lerp(
+          targetPosition,
+          smoothing
+        );
+
+        lookTarget.lerp(
+          desiredLook,
+          smoothing
+        );
+
+        camera.lookAt(lookTarget);
+
+        // 雲朵持續漂浮
+
+        for (const cloud of clouds) {
+
+          cloud.object.position.x +=
+            cloud.speed * dt;
+
+          if (
+            cloud.object.position.x > 70
+          ) {
+
+            cloud.object.position.x = -70;
+          }
+        }
+
+        // 環境光點緩慢漂浮
+
+        for (
+          let i = 0;
+          i < particleCount;
+          i++
+        ) {
+
+          const base = particleBase[i];
+
+          particlePositions[i * 3] =
+            base.x +
+            Math.sin(
+              elapsed * 0.35 + base.phase
+            ) * 0.8;
+
+          particlePositions[i * 3 + 1] =
+            base.y +
+            Math.sin(
+              elapsed * 0.6 + base.phase
+            ) * 0.25;
+
+          particlePositions[i * 3 + 2] =
+            base.z +
+            Math.cos(
+              elapsed * 0.3 + base.phase
+            ) * 0.8;
+        }
+
+        particleGeometry
+          .attributes.position
+          .needsUpdate = true;
+
+        renderer.render(
+          scene,
+          camera
+        );
+
+        // 顯示 FPS
+
+        frames++;
+
+        if (now - fpsStart >= 1000) {
+
+          const fps = Math.round(
+            frames * 1000 /
+            (now - fpsStart)
+          );
+
+          status.textContent =
+            "3D World · " + fps + " FPS";
+
+          fpsStart = now;
+
+          frames = 0;
+        }
+      }
+
+      status.textContent =
+        "心智世界已建立";
+
+      requestAnimationFrame(animate);
+    }
+
+    initialize().catch(function (error) {
+
+      console.error(error);
+
+      status.textContent =
+        "3D 世界載入失敗：" +
+        error.message;
+    });
+
+  </script>
+
+</body>
+</html>
