@@ -195,6 +195,8 @@ body.presentation #hint {
 
 </div>
 
+<script src="./spatial-camera.js?v=1.0.0"></script>
+
 <script type="module">
 
 const status = document.getElementById("status");
@@ -1827,10 +1829,39 @@ async function initialize() {
 
   }
 
-  status.textContent =
-    "Plus-Plus 世界已建立";
+ // ========================================
+// DAY 4 STEP 2.1
+// 初始化即時攝影機模組
+// ========================================
 
-  requestAnimationFrame(animate);
+if (window.MindspaceSpatialCamera) {
+
+  window.MindspaceSpatialCamera.init({
+
+    THREE: THREE,
+
+    scene: scene,
+
+    camera: camera,
+
+    renderer: renderer
+
+  });
+
+} else {
+
+  console.error(
+
+    "spatial-camera.js 載入失敗"
+
+  );
+
+}
+
+status.textContent =
+  "Plus-Plus 世界已建立";
+
+requestAnimationFrame(animate);
 
 }
 
