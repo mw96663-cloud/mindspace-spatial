@@ -20,7 +20,7 @@
 
     WORKER_URL:
 
-      "./spatial-tracking-worker.js?v=3.2.0",
+      "./spatial-tracking-worker.js?v=3.2.1",
 
     AI_INTERVAL: 1200,
 
