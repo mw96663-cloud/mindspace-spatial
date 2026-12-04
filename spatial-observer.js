@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.2.0",
+  VERSION: "1.3.0",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -43,12 +43,48 @@ const CONFIG = {
 
   QUESTION_INTERVAL: 3000,
   NAME_DELAY: 1500,
-  ERROR_RETRY_DELAY: 5000
+ ERROR_RETRY_DELAY: 5000,
+
+VISION_MIN_INTERVAL: 10000,
+VISION_REFRESH_INTERVAL: 30000,
+VISION_RETRY_INTERVAL: 15000,
+VISION_MAX_AGE: 45000,
+VISION_MAX_SIZE: 960,
+VISION_JPEG_QUALITY: 0.85,
+VISION_SIZE_CHANGE: 0.18
 
 };
 
 
   const records = new Map();
+
+const visionState = {
+
+  busy: false,
+
+  lastAttemptAt: 0,
+
+  lastSuccessAt: 0,
+
+  requestCount: 0,
+
+  successCount: 0,
+
+  lastError: "",
+
+  latest: null,
+
+  previous: null,
+
+  signature: null,
+
+  sourceVideo: null,
+
+  sourceStream: null,
+
+  generation: 0
+
+};
 
   const state = {
     running: false,
@@ -74,6 +110,701 @@ const CONFIG = {
     lastWorkerFrame: null,
     lastFrameAt: 0
   };
+
+/***********************************************
+ * OpenAI Vision 自動觀察模組 V1.0
+ ***********************************************/
+
+function resetVision() {
+
+  visionState.generation++;
+
+  visionState.latest = null;
+
+  visionState.previous = null;
+
+  visionState.signature = null;
+
+  visionState.sourceVideo = null;
+
+  visionState.sourceStream = null;
+
+  visionState.lastSuccessAt = 0;
+
+}
+
+
+function getVisionVideo() {
+
+  const video = document.getElementById("video");
+
+  if (
+
+    !video ||
+
+    !video.srcObject ||
+
+    video.readyState < 2 ||
+
+    video.paused ||
+
+    !video.videoWidth ||
+
+    !video.videoHeight
+
+  ) {
+
+    return null;
+
+  }
+
+  const stream = video.srcObject;
+
+  if (
+
+    typeof stream.getVideoTracks !== "function" ||
+
+    !stream.getVideoTracks().some(function(track) {
+
+      return track.readyState === "live";
+
+    })
+
+  ) {
+
+    return null;
+
+  }
+
+  return video;
+
+}
+
+
+function getVisionSignature() {
+
+  return Array.from(records.values())
+
+    .filter(function(record) {
+
+      return record.visible && record.stable;
+
+    })
+
+    .map(function(record) {
+
+      return {
+
+        id: record.id,
+
+        width: record.width,
+
+        height: record.height
+
+      };
+
+    })
+
+    .sort(function(a, b) {
+
+      return String(a.id).localeCompare(String(b.id));
+
+    });
+
+}
+
+
+function visionChanged(previous, current) {
+
+  if (!previous) return true;
+
+  if (previous.length !== current.length) {
+
+    return true;
+
+  }
+
+  return current.some(function(item, index) {
+
+    const old = previous[index];
+
+    if (!old || old.id !== item.id) {
+
+      return true;
+
+    }
+
+    const widthChange = Math.abs(
+
+      item.width - old.width
+
+    ) / Math.max(old.width, 0.001);
+
+    const heightChange = Math.abs(
+
+      item.height - old.height
+
+    ) / Math.max(old.height, 0.001);
+
+    return (
+
+      widthChange >= CONFIG.VISION_SIZE_CHANGE ||
+
+      heightChange >= CONFIG.VISION_SIZE_CHANGE
+
+    );
+
+  });
+
+}
+
+
+function captureVisionImage(video) {
+
+  const canvas = document.createElement("canvas");
+
+  const scale = Math.min(
+
+    1,
+
+    CONFIG.VISION_MAX_SIZE /
+
+    Math.max(video.videoWidth, video.videoHeight)
+
+  );
+
+  canvas.width = Math.max(
+
+    1,
+
+    Math.round(video.videoWidth * scale)
+
+  );
+
+  canvas.height = Math.max(
+
+    1,
+
+    Math.round(video.videoHeight * scale)
+
+  );
+
+  const ctx = canvas.getContext("2d");
+
+  if (!ctx) {
+
+    throw new Error("無法建立 Vision 畫布");
+
+  }
+
+  ctx.drawImage(
+
+    video,
+
+    0,
+
+    0,
+
+    canvas.width,
+
+    canvas.height
+
+  );
+
+  const image = canvas.toDataURL(
+
+    "image/jpeg",
+
+    CONFIG.VISION_JPEG_QUALITY
+
+  );
+
+  canvas.width = 1;
+
+  canvas.height = 1;
+
+  return image;
+
+}
+
+
+/***********************************************
+ * 精簡視覺記憶
+ *
+ * 不保存原始攝影機影像。
+ * 不將 AI 猜測當成兒童確認的作品身分。
+ ***********************************************/
+
+function compactVisionObservation(observation) {
+
+  const data = observation || {};
+
+  function text(value, limit) {
+
+    return typeof value === "string"
+
+      ? value.slice(0, limit)
+
+      : "";
+
+  }
+
+  function list(value, count, limit) {
+
+    return Array.isArray(value)
+
+      ? value.slice(0, count).map(function(item) {
+
+          return text(item, limit);
+
+        }).filter(Boolean)
+
+      : [];
+
+  }
+
+  return {
+
+    sceneSummary: text(data.sceneSummary, 180),
+
+    hasCreation: data.hasCreation === true,
+
+    creations: Array.isArray(data.creations)
+
+      ? data.creations.slice(0, 4).map(function(item) {
+
+          return {
+
+            description: text(item.description, 120),
+
+            colors: list(item.colors, 6, 15),
+
+            shape: text(item.shape, 80),
+
+            structure: text(item.structure, 80),
+
+            uncertainty: text(item.uncertainty, 60)
+
+          };
+
+        })
+
+      : [],
+
+    changes: list(data.changes, 3, 80),
+
+    suggestedQuestion: text(
+
+      data.suggestedQuestion,
+
+      100
+
+    ),
+
+    observationLimit: text(
+
+      data.observationLimit,
+
+      120
+
+    )
+
+  };
+
+}
+
+
+/***********************************************
+ * 取得有效視覺記憶
+ ***********************************************/
+
+function getVisionContext() {
+
+  const latest = visionState.latest;
+
+  const video = getVisionVideo();
+
+  if (
+
+    !state.running ||
+
+    !state.trackerRunning ||
+
+    !latest ||
+
+    !video ||
+
+    document.hidden ||
+
+    video.srcObject !== visionState.sourceStream ||
+
+    Date.now() - latest.capturedAt >
+
+      CONFIG.VISION_MAX_AGE
+
+  ) {
+
+    return null;
+
+  }
+
+  const current = getVisionSignature();
+
+  if (visionChanged(latest.signature, current)) {
+
+    return null;
+
+  }
+
+  return {
+
+    provider: "OpenAI",
+
+    capturedAt: latest.capturedAt,
+
+    ageSeconds: Math.round(
+
+      (Date.now() - latest.capturedAt) / 1000
+
+    ),
+
+    responseId: latest.responseId,
+
+    requestId: latest.requestId,
+
+    observation: clone(latest.observation),
+
+    scope: "整體桌面影像，尚未精準配對個別追蹤角色"
+
+  };
+
+}
+
+
+/***********************************************
+ * 真實 OpenAI Vision 自動請求
+ ***********************************************/
+
+async function observeVisionAutomatically() {
+
+  const ai = getAI();
+
+  const voice = getVoice();
+
+  const companion = getCompanion();
+
+  if (
+
+    !state.running ||
+
+    !state.trackerRunning ||
+
+    document.hidden ||
+
+    !ai ||
+
+    !voice ||
+
+    !companion ||
+
+    !ai.isAuthorized() ||
+
+    typeof ai.observeVision !== "function"
+
+  ) {
+
+    return;
+
+  }
+
+  const voiceStatus = voice.getStatus();
+
+  const companionStatus = companion.getStatus();
+
+  if (
+
+    !voiceStatus.enabled ||
+
+    companionStatus.quietMode
+
+  ) {
+
+    return;
+
+  }
+
+  const video = getVisionVideo();
+
+  if (!video) return;
+
+  if (
+
+    visionState.sourceStream !== video.srcObject
+
+  ) {
+
+    resetVision();
+
+    visionState.sourceVideo = video;
+
+    visionState.sourceStream = video.srcObject;
+
+  }
+
+  if (
+
+    visionState.busy ||
+
+    ai.getImaginationStatus().visionBusy
+
+  ) {
+
+    return;
+
+  }
+
+  const now = Date.now();
+
+  const signature = getVisionSignature();
+
+  const changed = visionChanged(
+
+    visionState.signature,
+
+    signature
+
+  );
+
+  const refreshDue = (
+
+    now - visionState.lastSuccessAt >=
+
+    CONFIG.VISION_REFRESH_INTERVAL
+
+  );
+
+  const interval = visionState.lastError
+
+    ? CONFIG.VISION_RETRY_INTERVAL
+
+    : CONFIG.VISION_MIN_INTERVAL;
+
+  if (
+
+    now - visionState.lastAttemptAt < interval
+
+  ) {
+
+    return;
+
+  }
+
+  // 沒有穩定作品時，不持續消耗 Vision 額度。
+  // 原本的自主語音陪玩仍然正常進行。
+
+  if (!signature.length) {
+
+    visionState.latest = null;
+
+    return;
+
+  }
+
+  if (
+
+    !changed &&
+
+    !refreshDue &&
+
+    visionState.latest
+
+  ) {
+
+    return;
+
+  }
+
+  const generation = visionState.generation;
+
+  const observerGeneration = state.generation;
+
+  const sourceStream = video.srcObject;
+
+  const previous = visionState.latest ||
+
+    visionState.previous;
+
+  visionState.busy = true;
+
+  visionState.lastAttemptAt = now;
+
+  visionState.requestCount++;
+
+  visionState.lastError = "";
+
+  try {
+
+    const image = captureVisionImage(video);
+
+    const result = await ai.observeVision(
+
+      image,
+
+      {
+
+        event: changed
+
+          ? "CREATION_CHANGED"
+
+          : "PERIODIC_OBSERVATION",
+
+        tracking: signature.slice(0, 8),
+
+        previousObservation: previous
+
+          ? previous.observation
+
+          : null,
+
+        instruction:
+
+          "觀察最新積木造型。前一次觀察僅供比較，不代表目前畫面仍相同。忽略人物及私人資訊，不替兒童決定作品身分。"
+
+      }
+
+    );
+
+    if (
+
+      generation !== visionState.generation ||
+
+      observerGeneration !== state.generation ||
+
+      !state.running ||
+
+      !state.trackerRunning ||
+
+      document.hidden ||
+
+      !ai.isAuthorized() ||
+
+      !getVisionVideo() ||
+
+      video.srcObject !== sourceStream
+
+    ) {
+
+      return;
+
+    }
+
+    if (
+
+      !result ||
+
+      result.success !== true ||
+
+      result.provider !== "OpenAI" ||
+
+      !(result.responseId || result.requestId) ||
+
+      !result.observation
+
+    ) {
+
+      throw new Error(
+
+        "未取得有效的 OpenAI Vision 回應"
+
+      );
+
+    }
+
+    if (
+
+      visionChanged(signature, getVisionSignature()) ||
+
+      Date.now() - now > CONFIG.VISION_MAX_AGE
+
+    ) {
+
+      return;
+
+    }
+
+    visionState.previous = previous;
+
+    visionState.latest = {
+
+      capturedAt: now,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      model: result.model,
+
+      signature: signature,
+
+      observation: compactVisionObservation(
+
+        result.observation
+
+      )
+
+    };
+
+    // 僅保留最近兩次觀察，不建立無限記憶鏈。
+
+    visionState.signature = signature;
+
+    visionState.lastSuccessAt = Date.now();
+
+    visionState.successCount++;
+
+    emit("mindspace:observer-vision-updated", {
+
+      provider: "OpenAI",
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      observation: clone(
+
+        visionState.latest.observation
+
+      )
+
+    });
+
+    console.info(
+
+      "[Mindspace Observer] 真實 Vision 觀察完成",
+
+      visionState.latest
+
+    );
+
+  } catch (error) {
+
+    visionState.lastError = String(error.message);
+
+    console.warn(
+
+      "[Mindspace Observer Vision]",
+
+      error.message
+
+    );
+
+  } finally {
+
+    visionState.busy = false;
+
+  }
+
+}
 
   function getTracker() {
     return window.MindspaceSpatialTracker || null;
@@ -591,10 +1322,15 @@ function canGuide() {
 
     } else {
 
-      companion.onNewCreation(candidate.id, {
-        kind: "UNKNOWN",
-        description: ""
-      });
+    companion.onNewCreation(candidate.id, {
+
+  kind: "UNKNOWN",
+
+  description: "",
+
+  silent: true
+
+});
     }
 
     const updated = companion.getStatus();
@@ -608,10 +1344,15 @@ function canGuide() {
     candidate.askedDescription = true;
     candidate.status = "waiting-description";
 
-    state.activeId = candidate.id;
-    state.lastQuestionAt = now;
-    state.discoveredCount++;
-    state.silenceCount = 0;
+   state.activeId = candidate.id;
+
+state.lastQuestionAt = 0;
+
+state.discoveredCount++;
+
+state.silenceCount = 0;
+
+state.lastGuideAttemptAt = 0;
 
     emit("mindspace:observer-active-role", {
       roleId: candidate.id,
@@ -805,7 +1546,7 @@ if (active && !active.visible) {
   state.lastGuideAttemptAt = now;
 
   try {
-
+const vision = getVisionContext();
     const observation = {
 
       event: visibleRecords.length
@@ -900,10 +1641,11 @@ if (active && !active.visible) {
 
       silenceCount: state.silenceCount,
 
-      observationLimit:
+   observationLimit: vision
 
-        "目前僅有積木追蹤資訊，不能確認實際造型、顏色或手部動作。"
+  ? "具有近期 OpenAI Vision 桌面觀察，但不可將推測當成兒童確認的事實，也不可假裝知道精準部位座標。"
 
+  : "目前只有追蹤資訊，不能確認實際造型或顏色。"
     };
 
     const result = await companion.guide(
@@ -1032,114 +1774,180 @@ if (active && !active.visible) {
    * 持續觀察鏡頭
    ***********************************************/
 
-  function observe() {
+  
+function observe() {
 
-    if (!state.running || document.hidden) {
-      return;
+  if (!state.running || document.hidden) {
+
+    return;
+
+  }
+
+  const tracker = getTracker();
+
+  const companion = getCompanion();
+
+  const voice = getVoice();
+
+  if (!tracker || !companion || !voice) {
+
+    return;
+
+  }
+
+  const trackerStatus = tracker.getStatus();
+
+  const now = Date.now();
+
+  if (!trackerStatus.running) {
+
+    state.trackerRunning = false;
+
+    if (visionState.sourceStream) {
+
+      resetVision();
+
     }
 
-    const tracker = getTracker();
-    const companion = getCompanion();
-    const voice = getVoice();
+    updateMissing(new Set(), now);
 
-    if (!tracker || !companion || !voice) {
-      return;
+    guideSilence();
+
+    return;
+
+  }
+
+  if (
+
+    trackerStatus.lastWorkerFrame !==
+
+    state.lastWorkerFrame
+
+  ) {
+
+    state.lastWorkerFrame =
+
+      trackerStatus.lastWorkerFrame;
+
+    state.lastFrameAt = now;
+
+  }
+
+  if (
+
+    now - state.lastFrameAt >
+
+    CONFIG.FRAME_TIMEOUT
+
+  ) {
+
+    state.trackerRunning = false;
+
+    if (visionState.sourceStream) {
+
+      resetVision();
+
     }
 
-    const trackerStatus = tracker.getStatus();
+    updateMissing(new Set(), now);
 
-    const now = Date.now();
+    guideSilence();
 
-    if (!trackerStatus.running) {
+    return;
 
-  state.trackerRunning = false;
+  }
 
-  updateMissing(new Set(), now);
+  state.trackerRunning = true;
+
+  const tracks = tracker.getTracks();
+
+  const seen = new Set();
+
+  tracks.forEach(function(track) {
+
+    if (!validTrack(track)) return;
+
+    const id = String(track.id);
+
+    seen.add(id);
+
+    let record = records.get(id);
+
+    if (!record) {
+
+      if (records.size >= CONFIG.MAX_RECORDS) {
+
+        return;
+
+      }
+
+      record = createRecord(track, now);
+
+    }
+
+    updateRecord(record, track, now);
+
+  });
+
+  updateMissing(seen, now);
+
+  syncRoles();
+
+  // Vision 非同步運作，不阻擋追蹤。
+
+  observeVisionAutomatically();
+
+  if (!canGuide()) return;
+
+  const active = records.get(state.activeId);
+
+  // 短暫遮擋時先保留原本作品記憶。
+
+  if (
+
+    active &&
+
+    !active.visible &&
+
+    now - active.lastSeen < CONFIG.LOST_GRACE
+
+  ) {
+
+    return;
+
+  }
+
+  // 避免同一輪重複呼叫 guideNewCreation。
+
+  const newCreation = guideNewCreation();
+
+  if (!newCreation) {
+
+    restoreVisibleRole();
+
+  }
+
+  // 新作品正在進行第一次 Vision 分析時，
+  // 稍微等待視覺結果，但不永久阻擋陪玩。
+
+  if (
+
+    visionState.busy &&
+
+    !getVisionContext() &&
+
+    now - visionState.lastAttemptAt < 12000
+
+  ) {
+
+    return;
+
+  }
 
   guideSilence();
 
-  return;
 }
-    state.trackerRunning = true;
 
-    // 防止停止更新的追蹤畫面
-    // 被當作目前仍存在的作品。
-
-    if (
-      trackerStatus.lastWorkerFrame !==
-      state.lastWorkerFrame
-    ) {
-
-      state.lastWorkerFrame =
-        trackerStatus.lastWorkerFrame;
-
-      state.lastFrameAt = now;
-    }
-
-    if (
-      now - state.lastFrameAt >
-      CONFIG.FRAME_TIMEOUT
-    ) {
-
-      updateMissing(new Set(), now);
-
-      return;
-    }
-
-    const tracks = tracker.getTracks();
-
-    const seen = new Set();
-
-    tracks.forEach(function (track) {
-
-      if (!validTrack(track)) return;
-
-      const id = String(track.id);
-
-      seen.add(id);
-
-      let record = records.get(id);
-
-      if (!record) {
-
-        if (
-          records.size >= CONFIG.MAX_RECORDS
-        ) {
-          return;
-        }
-
-        record = createRecord(track, now);
-      }
-
-      updateRecord(record, track, now);
-    });
-
-    updateMissing(seen, now);
-
-    syncRoles();
-
-    if (!canGuide()) return;
-
-    const active = records.get(state.activeId);
-
-    // 優先延續目前已辨識的作品，
-    // 但不要求兒童完成固定問題。
-
-    if (!active || !active.visible) {
-
-      if (guideNewCreation()) return;
-
-      restoreVisibleRole();
-    }
-
- // 新作品出現時，優先關心新的創作。
-
-if (guideNewCreation()) return;
-
-// 其他所有引導方向交由 OpenAI 決定。
-
-guideSilence();
-  }
   /***********************************************
    * 接收兒童創作指令
    ***********************************************/
@@ -1296,7 +2104,7 @@ guideSilence();
 
     state.running = false;
     state.generation++;
-
+resetVision();
     if (state.timer !== null) {
 
       clearInterval(state.timer);
@@ -1344,7 +2152,23 @@ guideSilence();
 
       }).length,
 
-      lastError: state.lastError
+     lastError: state.lastError,
+
+vision: {
+
+  busy: visionState.busy,
+
+  requestCount: visionState.requestCount,
+
+  successCount: visionState.successCount,
+
+  lastSuccessAt: visionState.lastSuccessAt,
+
+  lastError: visionState.lastError,
+
+  hasValidObservation: Boolean(getVisionContext())
+
+}
     };
   }
 
@@ -1399,21 +2223,30 @@ guideSilence();
  * 公開接口
  ***********************************************/
 
+
 window.MindspaceSpatialObserver = {
 
   version: CONFIG.VERSION,
 
   start: start,
+
   stop: stop,
 
   getStatus: getStatus,
+
   getRecords: getRecords,
-  getActiveRecord: getActiveRecord
+
+  getActiveRecord: getActiveRecord,
+
+  getVisionContext: getVisionContext
 
 };
 
 console.info(
-  "[Mindspace Observer] V1.2.0 Ready"
+
+  "[Mindspace Observer] V1.3.0 Ready"
+
 );
 
 })();
+
