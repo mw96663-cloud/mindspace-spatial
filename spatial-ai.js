@@ -31,7 +31,7 @@
 OPENAI_TEXT_TIMEOUT: 60000,
 
 OPENAI_IMAGE_TIMEOUT: 240000,
-
+OPENAI_VISION_TIMEOUT: 90000,
     READY_TIMEOUT: 20000,
 
     STORAGE_KEY:
@@ -560,15 +560,26 @@ OPENAI_IMAGE_TIMEOUT: 240000,
         );
 
      }, action === "generateImage"
-  ? CONFIG.OPENAI_IMAGE_TIMEOUT
-  : (
-      action === "understand" ||
-      action === "openaiCheck"
-    )
-    ? CONFIG.OPENAI_TEXT_TIMEOUT
-    : CONFIG.TIMEOUT
-);
 
+  ? CONFIG.OPENAI_IMAGE_TIMEOUT
+
+  : action === "observeVision"
+
+    ? CONFIG.OPENAI_VISION_TIMEOUT
+
+    : (
+
+        action === "understand" ||
+
+        action === "openaiCheck"
+
+      )
+
+      ? CONFIG.OPENAI_TEXT_TIMEOUT
+
+      : CONFIG.TIMEOUT
+
+);
       pending.set(requestId, {
 
         resolve: resolve,
@@ -1497,7 +1508,9 @@ const imaginationBusy = {
 
   text: false,
 
-  image: false
+  image: false,
+
+  vision: false
 
 };
 
@@ -1507,16 +1520,19 @@ const imaginationUsage = {
 
   imageRequests: 0,
 
+  visionRequests: 0,
+
   textSuccess: 0,
 
   imageSuccess: 0,
+
+  visionSuccess: 0,
 
   cacheHits: 0,
 
   errors: 0
 
 };
-
 const imaginationImageCache = new Map();
 
 const MAX_IMAGINATION_CACHE = 12;
@@ -1571,15 +1587,19 @@ async function requestImagination(
 
   imaginationBusy[channel] = true;
 
-  if (channel === "image") {
+ if (channel === "image") {
 
-    imaginationUsage.imageRequests++;
+  imaginationUsage.imageRequests++;
 
-  } else {
+} else if (channel === "vision") {
 
-    imaginationUsage.textRequests++;
+  imaginationUsage.visionRequests++;
 
-  }
+} else {
+
+  imaginationUsage.textRequests++;
+
+}
 
   emit(
 
@@ -1691,15 +1711,19 @@ async function requestImagination(
 
     }
 
-    if (channel === "image") {
+  if (channel === "image") {
 
-      imaginationUsage.imageSuccess++;
+  imaginationUsage.imageSuccess++;
 
-    } else {
+} else if (channel === "vision") {
 
-      imaginationUsage.textSuccess++;
+  imaginationUsage.visionSuccess++;
 
-    }
+} else {
+
+  imaginationUsage.textSuccess++;
+
+}
 
     const detail = {
 
@@ -1785,6 +1809,263 @@ async function requestImagination(
 /*************************************************
  * 03｜驗證 OpenAI 真實連線
  *************************************************/
+
+/*************************************************
+ * OpenAI Vision 真實影像理解
+ *************************************************/
+
+async function observeVision(
+  image,
+  context = {}
+) {
+
+  if (
+
+    typeof image !== "string" ||
+
+    image.length > 1500000 ||
+
+    !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)
+
+  ) {
+
+    throw new Error(
+      "Vision 影像格式錯誤或檔案過大"
+    );
+
+  }
+
+  const contextJSON = JSON.stringify(
+    context || {}
+  );
+
+  if (contextJSON.length > 6000) {
+
+    throw new Error(
+      "Vision 觀察資訊過長"
+    );
+
+  }
+
+  const result = await requestImagination(
+
+    "observeVision",
+
+    {
+
+      image: image,
+
+      context: JSON.parse(contextJSON)
+
+    },
+
+    "vision"
+
+  );
+
+  if (
+
+    !result.observation ||
+
+    typeof result.observation !== "object" ||
+
+    typeof result.observation.hasCreation !== "boolean" ||
+
+    !Array.isArray(result.observation.creations)
+
+  ) {
+
+    throw new Error(
+      "OpenAI Vision 未回傳有效觀察結果"
+    );
+
+  }
+
+  emit(
+
+    "mindspace:vision-observed",
+
+    {
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      model: result.model,
+
+      observedAt: result.observedAt,
+
+      observation: result.observation
+
+    }
+
+  );
+
+  return result;
+
+}
+
+
+/*************************************************
+ * 手動測試目前攝影機影像
+ *
+ * 僅供開發階段使用
+ * 不會建立第二個攝影機串流
+ *************************************************/
+
+async function testVision() {
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+      "請先登入管理員"
+    );
+
+  }
+
+  const videos = Array.from(
+
+    document.querySelectorAll("video")
+
+  );
+
+  const video = videos.find(
+
+    function(item) {
+
+      return (
+
+        item.srcObject &&
+
+        typeof item.srcObject.getVideoTracks === "function" &&
+
+        item.srcObject.getVideoTracks().some(
+
+          function(track) {
+
+            return track.readyState === "live";
+
+          }
+
+        ) &&
+
+        item.readyState >= 2 &&
+
+        item.videoWidth > 0 &&
+
+        item.videoHeight > 0
+
+      );
+
+    }
+
+  );
+
+  if (!video) {
+
+    throw new Error(
+      "找不到正在運作的攝影機，請先啟動鏡頭"
+    );
+
+  }
+
+  const canvas =
+    document.createElement("canvas");
+
+  const scale = Math.min(
+
+    1,
+
+    960 / Math.max(
+
+      video.videoWidth,
+
+      video.videoHeight
+
+    )
+
+  );
+
+  canvas.width = Math.max(
+
+    1,
+
+    Math.round(video.videoWidth * scale)
+
+  );
+
+  canvas.height = Math.max(
+
+    1,
+
+    Math.round(video.videoHeight * scale)
+
+  );
+
+  const ctx = canvas.getContext("2d");
+
+  if (!ctx) {
+
+    throw new Error(
+      "無法建立攝影機影像畫布"
+    );
+
+  }
+
+  ctx.drawImage(
+
+    video,
+
+    0,
+
+    0,
+
+    canvas.width,
+
+    canvas.height
+
+  );
+
+  const image = canvas.toDataURL(
+
+    "image/jpeg",
+
+    0.85
+
+  );
+
+  canvas.width = 1;
+
+  canvas.height = 1;
+
+  const result = await observeVision(
+
+    image,
+
+    {
+
+      event: "VISION_MANUAL_TEST",
+
+      instruction:
+        "請觀察實際桌面中的 Plus-Plus 積木。"
+
+    }
+
+  );
+
+  console.log(
+
+    "[Mindspace Vision Test]",
+
+    result
+
+  );
+
+  return result;
+
+}
 
 async function openaiCheck() {
 
@@ -2409,11 +2690,15 @@ window.MindspaceSpatialAI = {
 
   // OpenAI 功能
 
-  openaiCheck: openaiCheck,
+openaiCheck: openaiCheck,
 
-  understand: understand,
+understand: understand,
 
-  generateImage: generateImage,
+generateImage: generateImage,
+
+observeVision: observeVision,
+
+testVision: testVision,
 
   getImaginationStatus:
     getImaginationStatus,
