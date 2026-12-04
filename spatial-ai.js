@@ -2449,6 +2449,7 @@ async function generateImage(
  * 07｜取得 AI 使用狀態
  *************************************************/
 
+
 function getImaginationStatus() {
 
   return {
@@ -2459,16 +2460,14 @@ function getImaginationStatus() {
 
     imageBusy: imaginationBusy.image,
 
+    visionBusy: imaginationBusy.vision,
+
     usage: Object.assign(
-
       {},
-
       imaginationUsage
-
     ),
 
     cachedImages:
-
       imaginationImageCache.size
 
   };
