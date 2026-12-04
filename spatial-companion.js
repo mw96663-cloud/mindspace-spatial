@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -956,210 +956,6 @@
 
 }
 
-  /***********************************************
-   * 真實 OpenAI 自主引導
-   *
-   * 不將系統提示當作兒童說過的話。
-   * 不發送創作指令或生圖事件。
-   ***********************************************/
-
-  async function guide(observation) {
-
-    const ai = getAI();
-    const role = getActiveRole();
-
-    if (
-      !state.enabled ||
-      state.quietMode ||
-      state.busy ||
-      state.guiding ||
-      !role ||
-      !ai ||
-      !ai.isAuthorized()
-    ) {
-      return null;
-    }
-
-    const generation = state.generation;
-    const revision = state.speechRevision;
-    const roleId = role.id;
-
-    const topic = chooseTopic(role);
-
-    const topicDescriptions = {
-      identity: "作品可能是什麼",
-      name: "作品的名字",
-      appearance: "五官、外觀或其他造型",
-      ability: "作品可能具有的能力",
-      environment: "作品生活的場景",
-      story: "角色朋友、相遇或冒險故事"
-    };
-
-    const observationData = observation || {};
-
-    state.guiding = true;
-    state.lastError = null;
-
-    const prompt = [
-      "這是系統自主陪玩事件，不是兒童說出的語音。",
-      "鏡頭追蹤系統目前辨識到一個實體積木作品。",
-      "目前沒有新的兒童回答。",
-      "請依照已知作品資訊與對話歷史，自然提出下一句陪玩引導。",
-      "建議方向：" + topicDescriptions[topic],
-      "不要要求兒童回答上一個問題。",
-      "不要假裝知道尚未辨識的造型、顏色或五官。",
-      "不要自行替兒童命名。",
-      "不要執行創作、生成圖片或技能。",
-      "只回傳 CONVERSATION 類型。",
-      "reply 使用適合幼兒的繁體中文，最多一個問題，約10至35字。",
-      "不要重複最近已問過的問題。"
-    ].join("\n");
-
-    const task = (async function () {
-
-      try {
-
-        const result = await ai.understand(
-          prompt,
-          buildContext({
-            event: "AUTO_GUIDANCE",
-            topic: topic,
-            camera: observationData
-          })
-        );
-
-        if (
-          !state.enabled ||
-          state.quietMode ||
-          generation !== state.generation ||
-          revision !== state.speechRevision ||
-          state.activeRoleId !== roleId
-        ) {
-          return null;
-        }
-
-        const observer =
-          window.MindspaceSpatialObserver;
-
-        if (
-          observer &&
-          typeof observer.getRecords === "function"
-        ) {
-
-          const visible = observer.getRecords()
-            .some(function (item) {
-              return (
-                item.id === roleId &&
-                item.visible
-              );
-            });
-
-          if (!visible) return null;
-        }
-
-        if (
-          !result ||
-          result.success !== true ||
-          result.provider !== "OpenAI" ||
-          !(result.responseId || result.requestId)
-        ) {
-          throw new Error("自主引導沒有可驗證的 AI 回應");
-        }
-
-        const command = result.command;
-
-        if (
-          !command ||
-          command.intent !== "CONVERSATION"
-        ) {
-          throw new Error("自主引導回傳非對話類型");
-        }
-
-        const message = cleanText(command.reply);
-
-        if (!message) return null;
-
-        const duplicate = role.guidance.questions.some(
-          function (question) {
-            return (
-              compactText(question) ===
-              compactText(message)
-            );
-          }
-        );
-
-        if (duplicate) return null;
-
-        // 只有成功取得下一句引導才解除舊問題。
-        clearPending("auto-guide-next-topic");
-
-        role.guidance.count++;
-        role.guidance.lastTopic = topic;
-        role.guidance.topics.push(topic);
-        role.guidance.questions.push(message);
-
-        role.guidance.topics =
-          role.guidance.topics.slice(-30);
-
-        role.guidance.questions =
-          role.guidance.questions.slice(-20);
-
-        // 命名問題採用明確等待類型。
-        // 其他自主問題不會鎖住兒童的自由回答。
-
-        if (
-          topic === "name" &&
-          /(名字|取名|叫什麼|叫做)/.test(message)
-        ) {
-
-          state.pending = {
-            type: "NAME",
-            roleId: roleId,
-            createdAt: Date.now()
-          };
-        }
-
-        state.guideCount++;
-        state.lastGuideAt = Date.now();
-
-        return reply(message, "OpenAI", {
-          autonomous: true,
-          topic: topic,
-          responseId: result.responseId,
-          requestId: result.requestId
-        });
-
-      } catch (error) {
-
-        state.lastError = error.message;
-
-        console.warn(
-          "[Mindspace Companion] 自主引導失敗",
-          error
-        );
-
-        emit("mindspace:companion-guide-error", {
-          message: error.message
-        });
-
-        return null;
-      }
-    })();
-
-    guidePromise = task;
-
-    try {
-
-      return await task;
-
-    } finally {
-
-      if (guidePromise === task) {
-        guidePromise = null;
-        state.guiding = false;
-      }
-    }
-  }
 
   /***********************************************
    * 本地明確對話
@@ -1723,34 +1519,80 @@
 
   window.addEventListener("pagehide", stop);
 
+function clearActiveRole() {
+
+  if (state.busy || state.guiding) {
+
+    return false;
+
+  }
+
+  clearPending("creation-not-visible");
+
+  state.activeRoleId = null;
+
+  return true;
+
+}
+
   /***********************************************
    * 公開接口
    ***********************************************/
 
-  window.MindspaceSpatialCompanion = {
-    version: CONFIG.VERSION,
-    start: start,
-    stop: stop,
-    registerRole: registerRole,
-    selectRole: selectRole,
-    onNewCreation: onNewCreation,
-    askName: askName,
-    askPartPosition: askPartPosition,
-    confirmAnchor: confirmAnchor,
-    handleSpeech: handleSpeech,
-    generateForCommand: generateForCommand,
-    getStatus: getStatus,
-    getRoles: getRoles,
-    getHistory: getHistory,
 
-    guide: guide,
-    clearPending: clearPending,
-    pauseGuidance: pauseGuidance,
-    resumeGuidance: resumeGuidance
-  };
+function clearActiveRole() {
 
-  console.info(
-    "[Mindspace Companion] V1.1.0 Ready"
-  );
+  if (state.busy || state.guiding) {
+
+    return false;
+
+  }
+
+  clearPending("creation-not-visible");
+
+  state.activeRoleId = null;
+
+  return true;
+
+}
+
+/***********************************************
+ * 公開接口
+ ***********************************************/
+
+window.MindspaceSpatialCompanion = {
+
+  version: CONFIG.VERSION,
+
+  start: start,
+  stop: stop,
+
+  registerRole: registerRole,
+  selectRole: selectRole,
+  onNewCreation: onNewCreation,
+
+  askName: askName,
+  askPartPosition: askPartPosition,
+  confirmAnchor: confirmAnchor,
+
+  handleSpeech: handleSpeech,
+  generateForCommand: generateForCommand,
+
+  getStatus: getStatus,
+  getRoles: getRoles,
+  getHistory: getHistory,
+
+  guide: guide,
+  clearPending: clearPending,
+  pauseGuidance: pauseGuidance,
+  resumeGuidance: resumeGuidance,
+
+  clearActiveRole: clearActiveRole
+
+};
+
+console.info(
+  "[Mindspace Companion] V1.2.0 Ready"
+);
 
 })();
