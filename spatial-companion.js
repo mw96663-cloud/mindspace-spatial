@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.1.0
+ * Mindspace Spatial Companion V1.2.0
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -1517,28 +1517,8 @@
     }
   );
 
-  window.addEventListener("pagehide", stop);
 
-function clearActiveRole() {
-
-  if (state.busy || state.guiding) {
-
-    return false;
-
-  }
-
-  clearPending("creation-not-visible");
-
-  state.activeRoleId = null;
-
-  return true;
-
-}
-
-  /***********************************************
-   * 公開接口
-   ***********************************************/
-
+window.addEventListener("pagehide", stop);
 
 function clearActiveRole() {
 
@@ -1596,3 +1576,4 @@ console.info(
 );
 
 })();
+
