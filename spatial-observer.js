@@ -2,27 +2,24 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Observer V1.0.0
+ * Mindspace Spatial Observer V1.1.0
  *
- * 鏡頭觀察與 AI 陪玩連動
+ * 自主觀察式陪玩
  *
- * 01 讀取實際積木追蹤資料
- * 02 判斷作品穩定程度
- * 03 自動發現新作品
- * 04 避免重複詢問
- * 05 等待兒童回答
- * 06 自動接續命名問題
- * 07 建立作品觀察記憶
- * 08 多作品等待機制
- * 09 保留後續素材庫接口
- * 10 保留角色、場景、故事發展接口
+ * 01 持續觀察實體積木
+ * 02 穩定辨識後主動對話
+ * 03 不等待固定回答
+ * 04 沉默時自然延伸
+ * 05 真實 OpenAI 自主引導
+ * 06 多作品記憶
+ * 07 避免過度打擾
+ * 08 保留素材庫接口
  *************************************************/
 
 (function () {
 
   const CONFIG = {
-
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     OBSERVE_INTERVAL: 250,
 
@@ -40,101 +37,81 @@
 
     LOST_GRACE: 10000,
 
+    FRAME_TIMEOUT: 2500,
+
+    FIRST_GUIDE_DELAY: 10000,
+
+    LONG_GUIDE_DELAY: 25000,
+
+    ANCHOR_GUIDE_DELAY: 30000,
+
     QUESTION_INTERVAL: 5000,
 
-    NAME_DELAY: 1200,
+    NAME_DELAY: 1500,
 
-    MAX_RECORDS: 150
+    ERROR_RETRY_DELAY: 15000,
 
+    MAX_RECORDS: 100
   };
 
   const records = new Map();
 
   const state = {
-
     running: false,
-
     timer: null,
-
     activeId: null,
+    generation: 0,
 
     lastQuestionAt: 0,
-
     lastReplyAt: 0,
-
     lastSpeechAt: 0,
+    lastSpeechEndAt: 0,
+    lastGuideAttemptAt: 0,
 
-    lastError: "",
-
+    silenceCount: 0,
+    guideCount: 0,
     discoveredCount: 0,
-
     namedCount: 0,
 
+    guiding: false,
+    lastError: "",
+
     trackerRunning: false,
-
     lastWorkerFrame: null,
-
     lastFrameAt: 0
-
   };
 
-
-  /***********************************************
-   * 01｜取得現有模組
-   ***********************************************/
-
   function getTracker() {
-
     return window.MindspaceSpatialTracker || null;
-
   }
 
   function getCompanion() {
-
     return window.MindspaceSpatialCompanion || null;
-
   }
 
   function getVoice() {
-
     return window.MindspaceSpatialVoice || null;
-
   }
 
   function getAI() {
-
     return window.MindspaceSpatialAI || null;
-
   }
-
-
-  /***********************************************
-   * 02｜事件通訊
-   ***********************************************/
 
   function emit(name, detail) {
 
     window.dispatchEvent(
-
       new CustomEvent(name, {
-
         detail: detail || {}
-
       })
-
     );
-
   }
 
   function clone(value) {
-
     return JSON.parse(JSON.stringify(value));
-
   }
 
-
   /***********************************************
-   * 03｜建立作品觀察資料
+   * 作品觀察資料
    ***********************************************/
 
   function createRecord(track, now) {
@@ -144,733 +121,157 @@
     const record = {
 
       id: id,
-
       trackId: id,
-
       bornAt: track.bornAt,
 
       name: "",
-
       kind: "UNKNOWN",
-
       description: "",
 
       firstSeen: now,
-
       lastSeen: now,
 
       stableSince: 0,
-
-      visible: true,
-
       stable: false,
+      visible: true,
 
       status: "observing",
 
       askedDescription: false,
-
       askedName: false,
-
       named: false,
 
       x: track.x,
-
       y: track.y,
-
       width: track.width,
-
       height: track.height,
-
       speed: track.speed,
-
       confidence: track.confidence,
 
       attachments: [],
-
       abilities: [],
-
       environment: [],
-
       story: [],
 
       asset: {
-
         captured: false,
-
         saved: false,
-
         assetId: null
-
       },
 
       progress: {
-
         character: false,
-
         environment: false,
-
         story: false
-
       }
-
     };
 
     records.set(id, record);
 
-    emit(
-
-      "mindspace:observer-discovered",
-
-      {
-
-        roleId: id,
-
-        record: clone(record)
-
-      }
-
-    );
+    emit("mindspace:observer-discovered", {
+      roleId: id,
+      record: clone(record)
+    });
 
     return record;
-
   }
 
-
   /***********************************************
-   * 04｜判斷作品是否有效
+   * 有效追蹤判斷
    ***********************************************/
 
   function validTrack(track) {
 
     if (!track || track.id == null) {
-
       return false;
-
     }
 
     return Boolean(
-
       track.visible &&
-
       track.state === "detected" &&
-
       Number.isFinite(track.x) &&
-
       Number.isFinite(track.y) &&
-
       Number.isFinite(track.width) &&
-
       Number.isFinite(track.height) &&
-
       Number.isFinite(track.speed) &&
-
       track.width > 0 &&
-
       track.height > 0 &&
-
       track.confidence >= CONFIG.MIN_CONFIDENCE &&
-
       track.alpha >= CONFIG.MIN_ALPHA
-
     );
-
   }
 
-
   /***********************************************
-   * 05｜判斷作品是否穩定
-   *
-   * 目前使用位置、速度、大小變化。
-   * 不假裝已經具備手部辨識能力。
+   * 更新實體作品狀態
    ***********************************************/
 
   function updateRecord(record, track, now) {
 
     const movement = Math.hypot(
-
       track.x - record.x,
-
       track.y - record.y
-
     );
 
     const widthChange = Math.abs(
-
       track.width - record.width
-
     ) / Math.max(record.width, 0.001);
 
     const heightChange = Math.abs(
-
       track.height - record.height
-
     ) / Math.max(record.height, 0.001);
 
-    const stableNow = Boolean(
-
+    const stableNow = (
       track.speed <= CONFIG.MAX_STABLE_SPEED &&
-
       movement <= CONFIG.MAX_POSITION_CHANGE &&
-
       widthChange <= CONFIG.MAX_SIZE_CHANGE &&
-
       heightChange <= CONFIG.MAX_SIZE_CHANGE
-
     );
 
     if (stableNow) {
 
       if (!record.stableSince) {
-
         record.stableSince = now;
-
       }
 
-      record.stable =
-
+      record.stable = (
         now - record.stableSince >=
-
-        CONFIG.STABLE_DURATION;
+        CONFIG.STABLE_DURATION
+      );
 
     } else {
 
       record.stableSince = 0;
-
       record.stable = false;
-
     }
 
     record.visible = true;
-
     record.lastSeen = now;
 
     record.x = track.x;
-
     record.y = track.y;
-
     record.width = track.width;
-
     record.height = track.height;
-
     record.speed = track.speed;
-
     record.confidence = track.confidence;
 
-    if (!record.askedDescription) {
+    if (record.named) {
+
+      record.status = "named";
+
+    } else if (!record.askedDescription) {
 
       record.status = record.stable
-
         ? "ready"
-
         : "observing";
 
-    }
+    } else if (record.status === "absent") {
 
+      record.status = "observing";
+    }
   }
 
-
   /***********************************************
-   * 06｜同步陪玩模組的角色資料
-   ***********************************************/
-
-  function syncRoles() {
-
-    const companion = getCompanion();
-
-    if (
-
-      !companion ||
-
-      typeof companion.getRoles !== "function"
-
-    ) {
-
-      return;
-
-    }
-
-    const roles = companion.getRoles();
-
-    if (!Array.isArray(roles)) return;
-
-    roles.forEach(function (role) {
-
-      const record = records.get(
-
-        String(role.id)
-
-      );
-
-      if (!record) return;
-
-      if (role.kind) {
-
-        record.kind = role.kind;
-
-      }
-
-      if (role.description) {
-
-        record.description = role.description;
-
-      }
-
-      if (Array.isArray(role.attachments)) {
-
-        record.attachments = clone(
-
-          role.attachments
-
-        );
-
-      }
-
-      if (Array.isArray(role.abilities)) {
-
-        record.abilities = clone(
-
-          role.abilities
-
-        );
-
-      }
-
-      if (role.name && record.askedName) {
-
-        record.name = role.name;
-
-        if (!record.named) {
-
-          record.named = true;
-
-          record.status = "named";
-
-          record.progress.character = true;
-
-          state.namedCount++;
-
-          console.info(
-
-            "[Mindspace Observer] 作品命名完成",
-
-            clone(record)
-
-          );
-
-          emit(
-
-            "mindspace:observer-role-named",
-
-            {
-
-              roleId: record.id,
-
-              record: clone(record)
-
-            }
-
-          );
-
-          // 後續素材庫會監聽這個事件。
-          // 目前不執行拍照或雲端儲存。
-
-          emit(
-
-            "mindspace:observer-capture-request",
-
-            {
-
-              roleId: record.id,
-
-              name: record.name,
-
-              bounds: {
-
-                x: record.x,
-
-                y: record.y,
-
-                width: record.width,
-
-                height: record.height
-
-              }
-
-            }
-
-          );
-
-        }
-
-      }
-
-    });
-
-  }
-
-
-  /***********************************************
-   * 07｜是否適合主動開口
-   ***********************************************/
-
-  function canGuide() {
-
-    const voice = getVoice();
-
-    const companion = getCompanion();
-
-    const ai = getAI();
-
-    if (
-
-      !voice ||
-
-      !companion ||
-
-      !ai ||
-
-      document.hidden ||
-
-      !ai.isAuthorized()
-
-    ) {
-
-      return false;
-
-    }
-
-    const v = voice.getStatus();
-
-    const c = companion.getStatus();
-
-    if (
-
-      !v.enabled ||
-
-      !v.listening ||
-
-      v.speaking ||
-
-      v.thinking ||
-
-      v.queuedSpeech > 0 ||
-
-      !c.enabled ||
-
-      c.busy
-
-    ) {
-
-      return false;
-
-    }
-
-    const now = Date.now();
-
-    if (
-
-      now - state.lastReplyAt <
-
-      CONFIG.NAME_DELAY
-
-    ) {
-
-      return false;
-
-    }
-
-    if (
-
-      now - state.lastSpeechAt <
-
-      CONFIG.NAME_DELAY
-
-    ) {
-
-      return false;
-
-    }
-
-    return true;
-
-  }
-
-
-  /***********************************************
-   * 08｜接續詢問名稱
-   ***********************************************/
-
-  function guideName() {
-
-    if (!state.activeId) return false;
-
-    const record = records.get(
-
-      state.activeId
-
-    );
-
-    if (
-
-      !record ||
-
-      !record.visible ||
-
-      !record.stable ||
-
-      record.named ||
-
-      record.askedName ||
-
-      !record.description
-
-    ) {
-
-      return false;
-
-    }
-
-    const companion = getCompanion();
-
-    const status = companion.getStatus();
-
-    if (
-
-      status.pending ||
-
-      String(status.activeRoleId) !== record.id
-
-    ) {
-
-      return false;
-
-    }
-
-    if (!canGuide()) return false;
-
-    record.askedName = true;
-
-    record.status = "waiting-name";
-
-    const result = companion.askName();
-
-    const updated = companion.getStatus();
-
-    if (
-
-      result === false ||
-
-      !updated.pending ||
-
-      updated.pending.type !== "NAME"
-
-    ) {
-
-      // 相容不同版本的 pending 結構。
-
-      if (
-
-        !updated.pending ||
-
-        updated.pending.kind !== "NAME"
-
-      ) {
-
-        record.askedName = false;
-
-        record.status = "described";
-
-        return false;
-
-      }
-
-    }
-
-    state.lastQuestionAt = Date.now();
-
-    emit(
-
-      "mindspace:observer-name-question",
-
-      {
-
-        roleId: record.id
-
-      }
-
-    );
-
-    return true;
-
-  }
-
-
-  /***********************************************
-   * 09｜尋找下一個適合互動的作品
-   ***********************************************/
-
-  function findCandidate() {
-
-    const candidates = Array.from(
-
-      records.values()
-
-    ).filter(function (record) {
-
-      return Boolean(
-
-        record.visible &&
-
-        record.stable &&
-
-        !record.askedDescription
-
-      );
-
-    });
-
-    candidates.sort(function (a, b) {
-
-      return a.firstSeen - b.firstSeen;
-
-    });
-
-    return candidates[0] || null;
-
-  }
-
-
-  /***********************************************
-   * 10｜AI 主動發現作品
-   ***********************************************/
-
-  function guideNewCreation() {
-
-    if (!canGuide()) return;
-
-    const companion = getCompanion();
-
-    const status = companion.getStatus();
-
-    if (status.pending) return;
-
-    const now = Date.now();
-
-    if (
-
-      now - state.lastQuestionAt <
-
-      CONFIG.QUESTION_INTERVAL
-
-    ) {
-
-      return;
-
-    }
-
-    const active = records.get(
-
-      state.activeId
-
-    );
-
-    // 不打斷尚未完成的命名流程。
-
-    if (
-
-      active &&
-
-      active.visible &&
-
-      active.description &&
-
-      !active.named &&
-
-      !active.askedName
-
-    ) {
-
-      return;
-
-    }
-
-    const candidate = findCandidate();
-
-    if (!candidate) return;
-
-    candidate.askedDescription = true;
-
-    candidate.status = "waiting-description";
-
-    state.activeId = candidate.id;
-
-    companion.onNewCreation(
-
-      candidate.id,
-
-      {
-
-        kind: "UNKNOWN",
-
-        description: ""
-
-      }
-
-    );
-
-    const updated = companion.getStatus();
-
-    if (
-
-      String(updated.activeRoleId) !==
-
-      candidate.id ||
-
-      !updated.pending
-
-    ) {
-
-      candidate.askedDescription = false;
-
-      candidate.status = "ready";
-
-      state.activeId = null;
-
-      return;
-
-    }
-
-    state.lastQuestionAt = now;
-
-    state.discoveredCount++;
-
-    console.info(
-
-      "[Mindspace Observer] 主動詢問新作品",
-
-      candidate.id
-
-    );
-
-    emit(
-
-      "mindspace:observer-active-role",
-
-      {
-
-        roleId: candidate.id,
-
-        record: clone(candidate)
-
-      }
-
-    );
-
-  }
-
-
-  /***********************************************
-   * 11｜作品暫時離開鏡頭
+   * 作品暫時離開畫面
    ***********************************************/
 
   function updateMissing(seen, now) {
@@ -880,68 +281,606 @@
       if (seen.has(record.id)) return;
 
       record.visible = false;
-
       record.stable = false;
-
       record.stableSince = 0;
 
       if (
-
         now - record.lastSeen >
-
         CONFIG.LOST_GRACE
-
       ) {
 
         if (record.status !== "absent") {
 
           record.status = "absent";
 
-          emit(
-
-            "mindspace:observer-role-absent",
-
-            {
-
-              roleId: record.id
-
-            }
-
-          );
-
+          emit("mindspace:observer-role-absent", {
+            roleId: record.id
+          });
         }
-
       }
-
-      // 不因短暫遮擋刪除作品記憶。
-
     });
-
   }
 
+  /***********************************************
+   * 同步角色記憶
+   ***********************************************/
+
+  function syncRoles() {
+
+    const companion = getCompanion();
+
+    if (!companion) return;
+
+    const roles = companion.getRoles();
+
+    roles.forEach(function (role) {
+
+      const record = records.get(String(role.id));
+
+      if (!record) return;
+
+      record.kind = role.kind || "UNKNOWN";
+      record.description = role.description || "";
+
+      record.attachments = clone(
+        role.attachments || []
+      );
+
+      record.abilities = clone(
+        role.abilities || []
+      );
+
+      record.environment = clone(
+        role.environment || []
+      );
+
+      record.story = clone(
+        role.story || []
+      );
+
+      if (role.progress) {
+
+        record.progress.character = Boolean(
+          role.progress.identity ||
+          role.progress.appearance ||
+          role.progress.ability
+        );
+
+        record.progress.environment =
+          Boolean(role.progress.environment);
+
+        record.progress.story =
+          Boolean(role.progress.story);
+      }
+
+      if (
+        role.name &&
+        role.progress &&
+        role.progress.name
+      ) {
+
+        record.name = role.name;
+
+        if (!record.named) {
+
+          record.named = true;
+          record.status = "named";
+
+          state.namedCount++;
+
+          emit("mindspace:observer-role-named", {
+            roleId: record.id,
+            record: clone(record)
+          });
+
+          console.info(
+            "[Mindspace Observer] 作品命名完成",
+            record.name
+          );
+
+          // 預留後續素材庫自動擷取事件。
+          // 目前尚未執行實際儲存。
+
+          emit(
+            "mindspace:observer-capture-request",
+            {
+              roleId: record.id,
+              name: record.name,
+              visible: record.visible,
+
+              bounds: {
+                x: record.x,
+                y: record.y,
+                width: record.width,
+                height: record.height
+              }
+            }
+          );
+        }
+      }
+    });
+  }
 
   /***********************************************
-   * 12｜持續觀察鏡頭
+   * 判斷是否適合開口
+   ***********************************************/
+
+  function canGuide() {
+
+    const voice = getVoice();
+    const companion = getCompanion();
+    const ai = getAI();
+
+    if (
+      !state.running ||
+      !voice ||
+      !companion ||
+      !ai ||
+      document.hidden ||
+      !ai.isAuthorized()
+    ) {
+      return false;
+    }
+
+    const v = voice.getStatus();
+    const c = companion.getStatus();
+
+    if (
+      !v.enabled ||
+      !v.listening ||
+      v.speaking ||
+      v.thinking ||
+      v.queuedSpeech > 0 ||
+      !c.enabled ||
+      c.busy ||
+      c.guiding ||
+      c.quietMode ||
+      state.guiding
+    ) {
+      return false;
+    }
+
+    if (
+      c.openai &&
+      c.openai.textBusy
+    ) {
+      return false;
+    }
+
+    const now = Date.now();
+
+    if (
+      now - state.lastReplyAt <
+      CONFIG.NAME_DELAY
+    ) {
+      return false;
+    }
+
+    if (
+      now - state.lastSpeechAt <
+      CONFIG.NAME_DELAY
+    ) {
+      return false;
+    }
+
+    if (
+      now - state.lastSpeechEndAt <
+      CONFIG.NAME_DELAY
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  /***********************************************
+   * 尋找新的穩定作品
+   ***********************************************/
+
+  function findCandidate() {
+
+    const candidates = Array.from(
+      records.values()
+    ).filter(function (record) {
+
+      return (
+        record.visible &&
+        record.stable &&
+        !record.askedDescription
+      );
+    });
+
+    candidates.sort(function (a, b) {
+      return a.firstSeen - b.firstSeen;
+    });
+
+    return candidates[0] || null;
+  }
+
+  /***********************************************
+   * 自動開啟新作品對話
+   ***********************************************/
+
+  function guideNewCreation() {
+
+    if (!canGuide()) return false;
+
+    const companion = getCompanion();
+    const status = companion.getStatus();
+
+    const now = Date.now();
+
+    const active = records.get(state.activeId);
+
+    // 有正在進行的定位問題時，
+    // 給兒童足夠時間用手指出位置。
+
+    if (
+      active &&
+      active.visible &&
+      status.pending &&
+      status.pending.type === "ANCHOR"
+    ) {
+      return false;
+    }
+
+    const lastActivity = Math.max(
+      state.lastQuestionAt,
+      state.lastReplyAt,
+      state.lastSpeechAt,
+      state.lastSpeechEndAt
+    );
+
+    if (
+      active &&
+      active.visible &&
+      now - lastActivity <
+      CONFIG.FIRST_GUIDE_DELAY
+    ) {
+      return false;
+    }
+
+    if (
+      now - state.lastQuestionAt <
+      CONFIG.QUESTION_INTERVAL
+    ) {
+      return false;
+    }
+
+    const candidate = findCandidate();
+
+    if (!candidate) return false;
+
+    companion.clearPending("new-visible-creation");
+
+    const existingRole = companion.getRoles()
+      .some(function (role) {
+        return role.id === candidate.id;
+      });
+
+    if (existingRole) {
+
+      if (!companion.selectRole(candidate.id)) {
+        return false;
+      }
+
+    } else {
+
+      companion.onNewCreation(candidate.id, {
+        kind: "UNKNOWN",
+        description: ""
+      });
+    }
+
+    const updated = companion.getStatus();
+
+    if (
+      String(updated.activeRoleId) !== candidate.id
+    ) {
+      return false;
+    }
+
+    candidate.askedDescription = true;
+    candidate.status = "waiting-description";
+
+    state.activeId = candidate.id;
+    state.lastQuestionAt = now;
+    state.discoveredCount++;
+    state.silenceCount = 0;
+
+    emit("mindspace:observer-active-role", {
+      roleId: candidate.id,
+      record: clone(candidate)
+    });
+
+    console.info(
+      "[Mindspace Observer] 發現實體作品",
+      candidate.id
+    );
+
+    return true;
+  }
+
+  /***********************************************
+   * 已有作品描述時，自然詢問名稱
+   *
+   * 不把命名當成必要關卡。
+   ***********************************************/
+
+  function guideName() {
+
+    if (!canGuide()) return false;
+
+    const record = records.get(state.activeId);
+
+    if (
+      !record ||
+      !record.visible ||
+      !record.description ||
+      record.named ||
+      record.askedName
+    ) {
+      return false;
+    }
+
+    const companion = getCompanion();
+    const status = companion.getStatus();
+
+    if (
+      status.pending ||
+      String(status.activeRoleId) !== record.id
+    ) {
+      return false;
+    }
+
+    const now = Date.now();
+
+    // 避免 AI 剛問完問題又立刻追問名稱。
+
+    const lastActivity = Math.max(
+      state.lastReplyAt,
+      state.lastSpeechEndAt,
+      state.lastSpeechAt
+    );
+
+    if (
+      now - lastActivity <
+      CONFIG.FIRST_GUIDE_DELAY
+    ) {
+      return false;
+    }
+
+    const role = companion.getRoles()
+      .find(function (item) {
+        return item.id === record.id;
+      });
+
+    if (
+      role &&
+      role.guidance &&
+      role.guidance.topics.includes("name")
+    ) {
+
+      record.askedName = true;
+      return false;
+    }
+
+    const result = companion.askName();
+
+    if (!result) return false;
+
+    record.askedName = true;
+    record.status = "waiting-name";
+
+    state.lastQuestionAt = now;
+
+    return true;
+  }
+
+  /***********************************************
+   * 沒有回答時，自主延伸下一句
+   ***********************************************/
+
+  async function guideSilence() {
+
+    if (!canGuide()) return;
+
+    const companion = getCompanion();
+
+    const status = companion.getStatus();
+
+    const record = records.get(state.activeId);
+
+    if (
+      !record ||
+      !record.visible ||
+      String(status.activeRoleId) !== record.id
+    ) {
+      return;
+    }
+
+    const now = Date.now();
+
+    const lastActivity = Math.max(
+      state.lastQuestionAt,
+      state.lastReplyAt,
+      state.lastSpeechAt,
+      state.lastSpeechEndAt
+    );
+
+    let delay = state.silenceCount < 2
+      ? CONFIG.FIRST_GUIDE_DELAY
+      : CONFIG.LONG_GUIDE_DELAY;
+
+    if (
+      status.pending &&
+      status.pending.type === "ANCHOR"
+    ) {
+
+      delay = Math.max(
+        delay,
+        CONFIG.ANCHOR_GUIDE_DELAY
+      );
+    }
+
+    if (now - lastActivity < delay) {
+      return;
+    }
+
+    if (
+      now - state.lastGuideAttemptAt <
+      CONFIG.ERROR_RETRY_DELAY
+    ) {
+      return;
+    }
+
+    const generation = state.generation;
+
+    state.guiding = true;
+    state.lastGuideAttemptAt = now;
+
+    try {
+
+      const result = await companion.guide({
+
+        roleId: record.id,
+
+        visible: record.visible,
+        stable: record.stable,
+
+        observedForSeconds: Math.round(
+          (now - record.firstSeen) / 1000
+        ),
+
+        movement: {
+          speed: record.speed,
+          moving:
+            record.speed >
+            CONFIG.MAX_STABLE_SPEED
+        },
+
+        bounds: {
+          x: record.x,
+          y: record.y,
+          width: record.width,
+          height: record.height
+        },
+
+        silenceCount: state.silenceCount,
+
+        childHasNotAnswered: true,
+
+        observationLimit:
+          "目前只有積木追蹤位置、尺寸與移動資訊，沒有可靠的語意造型辨識。"
+      });
+
+      if (
+        generation !== state.generation ||
+        !state.running
+      ) {
+        return;
+      }
+
+      if (result && result.autonomous) {
+
+        state.guideCount++;
+        state.silenceCount++;
+        state.lastQuestionAt = Date.now();
+
+        if (result.topic === "name") {
+          record.askedName = true;
+        }
+
+        console.info(
+          "[Mindspace Observer] OpenAI 自主引導",
+          {
+            roleId: record.id,
+            topic: result.topic,
+            responseId: result.responseId,
+            requestId: result.requestId
+          }
+        );
+      }
+
+    } catch (error) {
+
+      state.lastError = error.message;
+
+      console.warn(
+        "[Mindspace Observer] 自主引導錯誤",
+        error
+      );
+
+    } finally {
+
+      state.guiding = false;
+    }
+  }
+
+  /***********************************************
+   * 已有作品重新進入視野
+   ***********************************************/
+
+  function restoreVisibleRole() {
+
+    const companion = getCompanion();
+
+    const active = records.get(state.activeId);
+
+    if (active && active.visible) {
+      return;
+    }
+
+    if (!canGuide()) return;
+
+    if (
+      active &&
+      Date.now() - active.lastSeen <
+      CONFIG.LOST_GRACE
+    ) {
+      return;
+    }
+
+    const candidates = Array.from(
+      records.values()
+    ).filter(function (record) {
+
+      return (
+        record.visible &&
+        record.stable &&
+        record.askedDescription
+      );
+    });
+
+    if (!candidates.length) return;
+
+    const candidate = candidates[0];
+
+    companion.clearPending("restore-visible-role");
+
+    if (companion.selectRole(candidate.id)) {
+
+      state.activeId = candidate.id;
+      state.lastQuestionAt = Date.now();
+    }
+  }
+
+  /***********************************************
+   * 持續觀察鏡頭
    ***********************************************/
 
   function observe() {
 
     if (!state.running || document.hidden) {
-
       return;
-
     }
 
     const tracker = getTracker();
-
     const companion = getCompanion();
-
     const voice = getVoice();
 
     if (!tracker || !companion || !voice) {
-
       return;
-
     }
 
     const trackerStatus = tracker.getStatus();
@@ -955,40 +894,32 @@
       updateMissing(new Set(), now);
 
       return;
-
     }
 
     state.trackerRunning = true;
 
-    // 避免將停止更新的舊畫面
-    // 誤認為穩定的新作品。
+    // 防止停止更新的追蹤畫面
+    // 被當作目前仍存在的作品。
 
     if (
-
       trackerStatus.lastWorkerFrame !==
-
       state.lastWorkerFrame
-
     ) {
 
       state.lastWorkerFrame =
-
         trackerStatus.lastWorkerFrame;
 
       state.lastFrameAt = now;
-
     }
 
     if (
-
-      now - state.lastFrameAt > 2500
-
+      now - state.lastFrameAt >
+      CONFIG.FRAME_TIMEOUT
     ) {
 
       updateMissing(new Set(), now);
 
       return;
-
     }
 
     const tracks = tracker.getTracks();
@@ -1008,21 +939,15 @@
       if (!record) {
 
         if (
-
           records.size >= CONFIG.MAX_RECORDS
-
         ) {
-
           return;
-
         }
 
         record = createRecord(track, now);
-
       }
 
       updateRecord(record, track, now);
-
     });
 
     updateMissing(seen, now);
@@ -1031,25 +956,31 @@
 
     if (!canGuide()) return;
 
-    // 優先完成目前作品的命名。
+    const active = records.get(state.activeId);
+
+    // 優先延續目前已辨識的作品，
+    // 但不要求兒童完成固定問題。
+
+    if (!active || !active.visible) {
+
+      if (guideNewCreation()) return;
+
+      restoreVisibleRole();
+    }
 
     if (guideName()) return;
 
-    // 再判斷是否有其他新作品。
+    if (guideNewCreation()) return;
 
-    guideNewCreation();
-
+    guideSilence();
   }
 
-
   /***********************************************
-   * 13｜接收真實 AI 創作指令
+   * 接收兒童創作指令
    ***********************************************/
 
   window.addEventListener(
-
     "mindspace:companion-command",
-
     function (event) {
 
       const detail = event.detail;
@@ -1057,9 +988,7 @@
       if (!detail || !detail.command) return;
 
       const record = records.get(
-
         String(detail.roleId)
-
       );
 
       if (!record) return;
@@ -1067,124 +996,92 @@
       const command = detail.command;
 
       if (
-
-        command.intent === "CHARACTER" ||
-
-        command.intent === "ENVIRONMENT"
-
+        command.intent === "CHARACTER" &&
+        command.description
       ) {
 
-        if (command.description) {
+        record.description =
+          command.description;
 
-          record.description =
-
-            command.description;
-
-        }
-
-        record.kind = command.intent;
-
-        if (!record.named) {
-
-          record.status = "described";
-
-        }
-
+        record.kind = "CHARACTER";
       }
 
       if (command.intent === "ABILITY") {
 
         emit(
-
           "mindspace:observer-ability-request",
-
           {
-
             roleId: record.id,
-
             command: clone(command)
-
           }
-
         );
-
       }
 
       if (command.intent === "ENVIRONMENT") {
 
         record.progress.environment = true;
-
-        record.environment.push(
-
-          clone(command)
-
-        );
-
       }
 
       if (command.intent === "STORY") {
 
         record.progress.story = true;
-
-        record.story.push(
-
-          clone(command)
-
-        );
-
       }
 
-      // 此處只保存 AI 理解結果。
-      // 不宣稱造型或技能已經生成。
-
+      syncRoles();
     }
-
   );
 
-
   /***********************************************
-   * 14｜記錄對話時間
+   * 語音時間記錄
    ***********************************************/
 
   window.addEventListener(
-
     "mindspace:companion-reply",
-
     function () {
 
       state.lastReplyAt = Date.now();
-
     }
-
   );
 
   window.addEventListener(
-
     "mindspace:voice-transcript",
-
     function () {
 
       state.lastSpeechAt = Date.now();
 
+      state.silenceCount = 0;
     }
-
   );
 
   window.addEventListener(
-
-    "mindspace:companion-role-updated",
-
+    "mindspace:voice-speaking-end",
     function () {
 
-      syncRoles();
-
+      state.lastSpeechEndAt = Date.now();
     }
-
   );
 
+  window.addEventListener(
+    "mindspace:companion-role-updated",
+    syncRoles
+  );
+
+  window.addEventListener(
+    "mindspace:companion-role-named",
+    syncRoles
+  );
+
+  window.addEventListener(
+    "mindspace:companion-guidance-resumed",
+    function () {
+
+      state.silenceCount = 0;
+      state.lastQuestionAt = Date.now();
+    }
+  );
 
   /***********************************************
-   * 15｜啟動與停止
+   * 啟動與停止
    ***********************************************/
 
   function start() {
@@ -1192,9 +1089,16 @@
     if (state.running) return true;
 
     state.running = true;
+    state.generation++;
+
+    state.silenceCount = 0;
+
+    state.lastWorkerFrame = null;
+    state.lastFrameAt = 0;
+
+    state.lastGuideAttemptAt = 0;
 
     state.timer = setInterval(
-
       function () {
 
         try {
@@ -1206,60 +1110,52 @@
           state.lastError = error.message;
 
           console.error(
-
             "[Mindspace Observer]",
-
             error
-
           );
 
           stop();
-
         }
-
       },
-
       CONFIG.OBSERVE_INTERVAL
-
     );
 
     console.info(
-
-      "[Mindspace Observer] 觀察系統已啟動"
-
+      "[Mindspace Observer] V1.1 自主觀察已啟動"
     );
 
     return true;
-
   }
 
   function stop() {
 
     state.running = false;
+    state.generation++;
 
     if (state.timer !== null) {
 
       clearInterval(state.timer);
 
       state.timer = null;
-
     }
-
   }
 
-
   /***********************************************
-   * 16｜診斷資料
+   * 診斷資訊
    ***********************************************/
 
   function getStatus() {
 
-    return {
+    const companion = getCompanion();
 
+    const status = companion
+      ? companion.getStatus()
+      : {};
+
+    return {
       version: CONFIG.VERSION,
 
       running: state.running,
-
       trackerRunning: state.trackerRunning,
 
       activeId: state.activeId,
@@ -1267,13 +1163,16 @@
       recordCount: records.size,
 
       discoveredCount: state.discoveredCount,
-
       namedCount: state.namedCount,
 
+      guiding: state.guiding,
+      quietMode: Boolean(status.quietMode),
+
+      guideCount: state.guideCount,
+      silenceCount: state.silenceCount,
+
       stableCount: Array.from(
-
         records.values()
-
       ).filter(function (record) {
 
         return record.visible && record.stable;
@@ -1281,87 +1180,58 @@
       }).length,
 
       lastError: state.lastError
-
     };
-
   }
 
   function getRecords() {
 
     return clone(
-
       Array.from(records.values())
-
     );
-
   }
 
   function getActiveRecord() {
 
-    const record = records.get(
-
-      state.activeId
-
-    );
+    const record = records.get(state.activeId);
 
     return record ? clone(record) : null;
-
   }
 
-
   /***********************************************
-   * 17｜頁面與語音生命週期
+   * 生命週期
    ***********************************************/
 
   window.addEventListener(
-
     "mindspace:voice-start",
-
     start
-
   );
 
   window.addEventListener(
-
     "mindspace:voice-stop",
-
     stop
-
   );
 
   window.addEventListener(
-
     "pagehide",
-
     stop
-
   );
 
   window.addEventListener(
-
     "mindspace:spatial-ai-auth-changed",
-
     function (event) {
 
       if (
-
         event.detail &&
-
         event.detail.authorized === false
-
       ) {
 
         stop();
-
       }
-
     }
-
   );
 
-
   /***********************************************
-   * 18｜公開模組
+   * 公開接口
    ***********************************************/
 
   window.MindspaceSpatialObserver = {
@@ -1369,21 +1239,15 @@
     version: CONFIG.VERSION,
 
     start: start,
-
     stop: stop,
 
     getStatus: getStatus,
-
     getRecords: getRecords,
-
     getActiveRecord: getActiveRecord
-
   };
 
   console.info(
-
-    "[Mindspace Observer] V1.0.0 Ready"
-
+    "[Mindspace Observer] V1.1.0 Ready"
   );
 
 })();
