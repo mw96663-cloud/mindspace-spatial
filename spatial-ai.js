@@ -1655,17 +1655,19 @@ async function requestImagination(
 
     }
 
-    if (result.success !== true) {
+   if (result.success !== true) {
 
-      throw new Error(
+  console.error(
+    "[Mindspace OpenAI Backend Result]",
+    result
+  );
 
-        result.message ||
+  throw new Error(
+    result.message ||
+    "OpenAI 請求失敗"
+  );
 
-        "OpenAI 請求失敗"
-
-      );
-
-    }
+}
 
     if (result.provider !== "OpenAI") {
 
