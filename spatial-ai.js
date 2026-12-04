@@ -28,6 +28,10 @@
 
     TIMEOUT: 30000,
 
+OPENAI_TEXT_TIMEOUT: 60000,
+
+OPENAI_IMAGE_TIMEOUT: 240000,
+
     READY_TIMEOUT: 20000,
 
     STORAGE_KEY:
@@ -555,7 +559,15 @@
 
         );
 
-      }, CONFIG.TIMEOUT);
+     }, action === "generateImage"
+  ? CONFIG.OPENAI_IMAGE_TIMEOUT
+  : (
+      action === "understand" ||
+      action === "openaiCheck"
+    )
+    ? CONFIG.OPENAI_TEXT_TIMEOUT
+    : CONFIG.TIMEOUT
+);
 
       pending.set(requestId, {
 
@@ -1467,6 +1479,746 @@
    * 停止攝影機不應呼叫此函式
    ***********************************************/
 
+/*************************************************
+ * Mindspace Spatial OpenAI Client V2.3
+ *
+ * 混合式 AI 陪玩架構
+ *
+ * 01 真實 OpenAI 連線
+ * 02 自由語意理解
+ * 03 真實圖片生成
+ * 04 獨立請求通道
+ * 05 API 使用次數統計
+ * 06 重複圖片請求快取
+ * 07 保留原有安全授權
+ *************************************************/
+
+const imaginationBusy = {
+
+  text: false,
+
+  image: false
+
+};
+
+const imaginationUsage = {
+
+  textRequests: 0,
+
+  imageRequests: 0,
+
+  textSuccess: 0,
+
+  imageSuccess: 0,
+
+  cacheHits: 0,
+
+  errors: 0
+
+};
+
+const imaginationImageCache = new Map();
+
+const MAX_IMAGINATION_CACHE = 12;
+
+
+/*************************************************
+ * 01｜清除暫存圖片
+ *************************************************/
+
+function clearImaginationCache() {
+
+  imaginationImageCache.clear();
+
+}
+
+
+/*************************************************
+ * 02｜真實 OpenAI 安全請求
+ *************************************************/
+
+async function requestImagination(
+  action,
+  payload,
+  channel
+) {
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+      "請重新登入管理員"
+    );
+
+  }
+
+  if (imaginationBusy[channel]) {
+
+    throw new Error(
+
+      channel === "image"
+
+        ? "上一個想像正在生成"
+
+        : "AI 正在理解上一段對話"
+
+    );
+
+  }
+
+  const generation = authGeneration;
+
+  const startedAt = performance.now();
+
+  imaginationBusy[channel] = true;
+
+  if (channel === "image") {
+
+    imaginationUsage.imageRequests++;
+
+  } else {
+
+    imaginationUsage.textRequests++;
+
+  }
+
+  emit(
+
+    "mindspace:openai-start",
+
+    {
+
+      action: action,
+
+      channel: channel
+
+    }
+
+  );
+
+  try {
+
+    const result = await request(
+
+      action,
+
+      Object.assign(
+
+        {},
+
+        payload,
+
+        {
+
+          token: token
+
+        }
+
+      )
+
+    );
+
+    if (
+
+      generation !== authGeneration ||
+
+      !isAuthorized()
+
+    ) {
+
+      throw new Error(
+        "OpenAI 請求已取消"
+      );
+
+    }
+
+    if (
+
+      !result ||
+
+      typeof result !== "object"
+
+    ) {
+
+      throw new Error(
+        "OpenAI 沒有回傳資料"
+      );
+
+    }
+
+    if (result.authRequired === true) {
+
+      clearAuthorization(true);
+
+      throw new Error(
+        "授權已失效，請重新登入"
+      );
+
+    }
+
+    if (result.success !== true) {
+
+      throw new Error(
+
+        result.message ||
+
+        "OpenAI 請求失敗"
+
+      );
+
+    }
+
+    if (result.provider !== "OpenAI") {
+
+      throw new Error(
+        "無法驗證 OpenAI 服務來源"
+      );
+
+    }
+
+    if (
+
+      !result.responseId &&
+
+      !result.requestId
+
+    ) {
+
+      throw new Error(
+        "缺少 OpenAI 回應識別碼"
+      );
+
+    }
+
+    if (channel === "image") {
+
+      imaginationUsage.imageSuccess++;
+
+    } else {
+
+      imaginationUsage.textSuccess++;
+
+    }
+
+    const detail = {
+
+      action: action,
+
+      channel: channel,
+
+      provider: result.provider,
+
+      model: result.model,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      elapsedMs: Math.round(
+
+        performance.now() - startedAt
+
+      )
+
+    };
+
+    console.info(
+
+      "[Mindspace OpenAI]",
+
+      detail
+
+    );
+
+    emit(
+
+      "mindspace:openai-complete",
+
+      detail
+
+    );
+
+    return result;
+
+  } catch (error) {
+
+    imaginationUsage.errors++;
+
+    console.error(
+
+      "[Mindspace OpenAI]",
+
+      action,
+
+      error.message
+
+    );
+
+    emit(
+
+      "mindspace:openai-error",
+
+      {
+
+        action: action,
+
+        channel: channel,
+
+        message: error.message
+
+      }
+
+    );
+
+    throw error;
+
+  } finally {
+
+    imaginationBusy[channel] = false;
+
+  }
+
+}
+
+
+/*************************************************
+ * 03｜驗證 OpenAI 真實連線
+ *************************************************/
+
+async function openaiCheck() {
+
+  return requestImagination(
+
+    "openaiCheck",
+
+    {},
+
+    "text"
+
+  );
+
+}
+
+
+/*************************************************
+ * 04｜理解兒童自由想像
+ *************************************************/
+
+async function understand(
+  text,
+  context = {}
+) {
+
+  const utterance = String(
+
+    text || ""
+
+  ).trim();
+
+  if (!utterance) {
+
+    throw new Error(
+      "沒有收到語音文字"
+    );
+
+  }
+
+  if (utterance.length > 1500) {
+
+    throw new Error(
+      "語音文字過長"
+    );
+
+  }
+
+  const contextJSON = JSON.stringify(
+
+    context || {}
+
+  );
+
+  if (contextJSON.length > 6000) {
+
+    throw new Error(
+      "世界記憶資料過長"
+    );
+
+  }
+
+  const result = await requestImagination(
+
+    "understand",
+
+    {
+
+      text: utterance,
+
+      context: JSON.parse(contextJSON)
+
+    },
+
+    "text"
+
+  );
+
+  if (
+
+    !result.command ||
+
+    typeof result.command !== "object"
+
+  ) {
+
+    throw new Error(
+      "AI 沒有回傳有效創作指令"
+    );
+
+  }
+
+  const allowed = [
+
+    "CHARACTER",
+
+    "ATTACHMENT",
+
+    "ABILITY",
+
+    "ENVIRONMENT",
+
+    "CREATURE",
+
+    "STORY",
+
+    "CONVERSATION"
+
+  ];
+
+  if (!allowed.includes(
+
+    result.command.intent
+
+  )) {
+
+    throw new Error(
+      "AI 回傳未知創作類型"
+    );
+
+  }
+
+  return result;
+
+}
+
+
+/*************************************************
+ * 05｜驗證圖片是否可以正常解碼
+ *************************************************/
+
+function validateImaginationImage(dataURL) {
+
+  return new Promise(function(
+    resolve,
+    reject
+  ) {
+
+    if (
+
+      typeof dataURL !== "string" ||
+
+      !dataURL.startsWith(
+
+        "data:image/png;base64,iVBORw0KGgo"
+
+      )
+
+    ) {
+
+      reject(
+
+        new Error(
+          "OpenAI 沒有回傳有效 PNG 圖片"
+        )
+
+      );
+
+      return;
+
+    }
+
+    const image = new Image();
+
+    image.onload = function() {
+
+      resolve(true);
+
+    };
+
+    image.onerror = function() {
+
+      reject(
+
+        new Error(
+          "AI 生成圖片無法解碼"
+        )
+
+      );
+
+    };
+
+    image.src = dataURL;
+
+  });
+
+}
+
+
+/*************************************************
+ * 06｜真實 Plus-Plus 圖片生成
+ *
+ * reuse: true
+ * 允許重複使用完全相同的生成結果。
+ *
+ * 預設 false：
+ * 保留每位兒童獨立創作的可能性。
+ *************************************************/
+
+async function generateImage(
+  prompt,
+  kind = "ATTACHMENT",
+  options = {}
+) {
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+      "請重新登入管理員"
+    );
+
+  }
+
+  const description = String(
+
+    prompt || ""
+
+  ).trim();
+
+  const imageKind = String(
+
+    kind || "ATTACHMENT"
+
+  ).toUpperCase();
+
+  if (
+
+    !description ||
+
+    description.length > 3000
+
+  ) {
+
+    throw new Error(
+      "圖片生成描述不正確"
+    );
+
+  }
+
+  const allowed = [
+
+    "ATTACHMENT",
+
+    "CHARACTER",
+
+    "CREATURE",
+
+    "ENVIRONMENT"
+
+  ];
+
+  if (!allowed.includes(imageKind)) {
+
+    throw new Error(
+      "不支援的圖片生成類型"
+    );
+
+  }
+
+  const cacheKey = JSON.stringify([
+
+    imageKind,
+
+    description
+
+  ]);
+
+  if (
+
+    options.reuse === true &&
+
+    imaginationImageCache.has(cacheKey)
+
+  ) {
+
+    imaginationUsage.cacheHits++;
+
+    return Object.assign(
+
+      {},
+
+      imaginationImageCache.get(cacheKey),
+
+      {
+
+        cached: true,
+
+        newAPIRequest: false
+
+      }
+
+    );
+
+  }
+
+  const generation = authGeneration;
+
+  const result = await requestImagination(
+
+    "generateImage",
+
+    {
+
+      prompt: description,
+
+      kind: imageKind
+
+    },
+
+    "image"
+
+  );
+
+  await validateImaginationImage(
+
+    result.image
+
+  );
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error(
+      "圖片生成請求已取消"
+    );
+
+  }
+
+  const output = Object.assign(
+
+    {},
+
+    result,
+
+    {
+
+      cached: false,
+
+      newAPIRequest: true
+
+    }
+
+  );
+
+  imaginationImageCache.delete(cacheKey);
+
+  imaginationImageCache.set(
+
+    cacheKey,
+
+    output
+
+  );
+
+  while (
+
+    imaginationImageCache.size >
+
+    MAX_IMAGINATION_CACHE
+
+  ) {
+
+    const firstKey =
+
+      imaginationImageCache.keys().next().value;
+
+    imaginationImageCache.delete(firstKey);
+
+  }
+
+  return output;
+
+}
+
+
+/*************************************************
+ * 07｜取得 AI 使用狀態
+ *************************************************/
+
+function getImaginationStatus() {
+
+  return {
+
+    authorized: isAuthorized(),
+
+    textBusy: imaginationBusy.text,
+
+    imageBusy: imaginationBusy.image,
+
+    usage: Object.assign(
+
+      {},
+
+      imaginationUsage
+
+    ),
+
+    cachedImages:
+
+      imaginationImageCache.size
+
+  };
+
+}
+
+
+/*************************************************
+ * 08｜授權失效時清除暫存圖片
+ *************************************************/
+
+window.addEventListener(
+
+  "mindspace:spatial-ai-auth-changed",
+
+  function(event) {
+
+    if (
+
+      event.detail &&
+
+      event.detail.authorized === false
+
+    ) {
+
+      clearImaginationCache();
+
+    }
+
+  }
+
+);
+
   function logout() {
 
     clearAuthorization(true);
@@ -1628,33 +2380,47 @@
    * 27｜公開 Mindspace AI 功能
    ***********************************************/
 
-  window.MindspaceSpatialAI = {
+ 
+window.MindspaceSpatialAI = {
 
-    version: CONFIG.VERSION,
+  version: CONFIG.VERSION,
 
-    init: init,
+  init: init,
 
-    waitReady: waitReady,
+  waitReady: waitReady,
 
-    authorize: authorize,
+  authorize: authorize,
 
-    restoreAuthorization:
+  restoreAuthorization:
+    restoreAuthorization,
 
-      restoreAuthorization,
+  resume:
+    restoreAuthorization,
 
-    resume:
+  isAuthorized: isAuthorized,
 
-      restoreAuthorization,
+  detect: detect,
 
-    isAuthorized: isAuthorized,
+  logout: logout,
 
-    detect: detect,
+  getStatus: getStatus,
 
-    logout: logout,
+  // OpenAI 功能
 
-    getStatus: getStatus
+  openaiCheck: openaiCheck,
 
-  };
+  understand: understand,
+
+  generateImage: generateImage,
+
+  getImaginationStatus:
+    getImaginationStatus,
+
+  clearImaginationCache:
+    clearImaginationCache
+
+};
+
 
 
   /***********************************************
