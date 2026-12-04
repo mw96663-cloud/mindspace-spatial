@@ -247,27 +247,28 @@
 
   function start() {
 
-    if (state.enabled) {
-      return {
-        success: true,
-        alreadyStarted: true
-      };
-    }
-
-    state.enabled = true;
-    state.quietMode = false;
-    state.generation++;
-    state.pending = null;
-
-    reply(
-      "哈囉！我是陪你一起創造的姊姊，你可以開始玩積木囉！",
-      "local"
-    );
-
+  if (state.enabled) {
     return {
-      success: true
+      success: true,
+      alreadyStarted: true
     };
   }
+
+  state.enabled = true;
+  state.quietMode = false;
+  state.generation++;
+  state.pending = null;
+  state.activeRoleId = null;
+
+  reply(
+    "哈囉！我是陪你一起創造的姊姊，今天我們一起來玩積木吧！",
+    "local"
+  );
+
+  return {
+    success: true
+  };
+}
 
   function stop() {
 
@@ -620,39 +621,340 @@
    * 這是引導提示，不是兒童必須完成的關卡。
    ***********************************************/
 
-  function chooseTopic(role) {
+  async function guide(observation) {
 
-    const topics = [
-      "identity",
-      "name",
-      "appearance",
-      "ability",
-      "environment",
-      "story"
-    ];
+  const ai = getAI();
+  const role = getActiveRole();
 
-    const available = topics.filter(function (topic) {
-      return (
-        !role.progress[topic] &&
-        !role.guidance.topics.includes(topic)
+  if (
+    !state.enabled ||
+    state.quietMode ||
+    state.busy ||
+    state.guiding ||
+    !ai ||
+    !ai.isAuthorized()
+  ) {
+    return null;
+  }
+
+  const generation = state.generation;
+  const revision = state.speechRevision;
+  const roleId = state.activeRoleId;
+
+  const camera = observation || {};
+
+  state.guiding = true;
+  state.lastError = null;
+
+  const prompt = [
+
+    "這是系統自主陪玩事件，不是兒童說出的話。",
+
+    "你是一位正在陪伴幼兒玩積木的親切姊姊。",
+
+    "你不是等待指令的語音助手。",
+
+    "即使兒童沒有說話，你也可以適時主動引導。",
+
+    "請根據鏡頭觀察資訊、作品記憶、兒童先前的回答以及最近的對話，自主決定下一句要說什麼。",
+
+    "如果鏡頭尚未辨識到作品，可以鼓勵兒童自由創造，提供簡單的想像靈感。",
+
+    "如果鏡頭出現新的積木作品，優先關心這個新作品，詢問兒童正在創造什麼。",
+
+    "如果作品正在移動或尺寸改變，可以自然延伸與創作相關的話題。",
+
+    "如果兒童已經描述作品，請依照兒童的想法繼續探索。",
+
+    "角色、場景、故事是共同創作的三大方向，但沒有固定順序。",
+
+    "你可以自主決定是否詢問名稱、五官、造型、技能、生活環境、朋友或故事。",
+
+    "不需要每個作品都有眼睛、鼻子或嘴巴。",
+
+    "如果兒童沒有回答，不要一直重複上一個問題。",
+
+    "可以提供簡單選項，也可以接受任何不同答案。",
+
+    "兒童沉默時，可以使用鼓勵、描述可能性或新的想像方向，不必每次都是問句。",
+
+    "不要自行決定兒童作品的身分、名稱或造型。",
+
+    "目前鏡頭資訊只有追蹤位置、尺寸、數量與移動狀態。",
+
+    "不要假裝看見沒有提供的顏色、形狀、五官或手部動作。",
+
+    "不要執行任何圖片生成或實體修改。",
+
+    "不要將沉默當成同意。",
+
+    "避免重複最近的對話。",
+
+    "使用自然、親切、適合幼兒的台灣繁體中文。",
+
+    "每次說一至兩句短句，最多一個問題。",
+
+    "只回傳 CONVERSATION 類型。"
+
+  ].join("\n");
+
+  const task = (async function () {
+
+    try {
+
+      const result = await ai.understand(
+
+        prompt,
+
+        buildContext({
+
+          event: "CAMERA_COMPANION_GUIDANCE",
+
+          camera: camera,
+
+          hasActiveCreation: Boolean(role),
+
+          instruction:
+            "由 OpenAI 自主決定引導方向，不遵循固定提問順序。"
+
+        })
+
       );
-    });
 
-    if (available.length) {
-      return available[0];
+      if (
+
+        !state.enabled ||
+
+        state.quietMode ||
+
+        generation !== state.generation ||
+
+        revision !== state.speechRevision ||
+
+        state.activeRoleId !== roleId
+
+      ) {
+
+        return null;
+
+      }
+
+      if (
+
+        !result ||
+
+        result.success !== true ||
+
+        result.provider !== "OpenAI" ||
+
+        !(result.responseId || result.requestId)
+
+      ) {
+
+        throw new Error(
+          "沒有取得可驗證的 OpenAI 自主引導回應"
+        );
+
+      }
+
+      const command = result.command;
+
+      if (
+
+        !command ||
+
+        command.intent !== "CONVERSATION"
+
+      ) {
+
+        throw new Error(
+          "自主引導回傳非對話類型"
+        );
+
+      }
+
+      const message = cleanText(command.reply);
+
+      if (!message) return null;
+
+      const recentReplies = state.history
+
+        .filter(function (item) {
+
+          return item.speaker === "assistant";
+
+        })
+
+        .slice(-8);
+
+      const duplicate = recentReplies.some(
+
+        function (item) {
+
+          return (
+
+            compactText(item.text) ===
+
+            compactText(message)
+
+          );
+
+        }
+
+      );
+
+      if (duplicate) {
+
+        return null;
+
+      }
+
+      const observer =
+        window.MindspaceSpatialObserver;
+
+      // 若原本有正在討論的作品，
+      // 回覆前再次確認作品仍在畫面中。
+
+      if (
+
+        roleId !== null &&
+
+        observer &&
+
+        typeof observer.getRecords === "function"
+
+      ) {
+
+        const visible = observer.getRecords()
+
+          .some(function (item) {
+
+            return (
+
+              String(item.id) === String(roleId) &&
+
+              item.visible
+
+            );
+
+          });
+
+        if (!visible) return null;
+
+      }
+
+      // 不再要求兒童回答舊問題才能繼續。
+      // 已經提出的定位需求則保留。
+
+      if (
+
+        state.pending &&
+
+        state.pending.type !== "ANCHOR"
+
+      ) {
+
+        clearPending("autonomous-next-conversation");
+
+      }
+
+      if (role) {
+
+        role.guidance.count++;
+
+        role.guidance.questions.push(message);
+
+        role.guidance.questions =
+          role.guidance.questions.slice(-20);
+
+        // OpenAI 自主詢問名稱時，
+        // 保留兒童命名的處理能力。
+
+        if (
+
+          !role.name &&
+
+          !state.pending &&
+
+          /(名字|取名|叫什麼|叫做什麼)/.test(message)
+
+        ) {
+
+          state.pending = {
+
+            type: "NAME",
+
+            roleId: role.id,
+
+            createdAt: Date.now()
+
+          };
+
+        }
+
+      }
+
+      state.guideCount++;
+
+      state.lastGuideAt = Date.now();
+
+      return reply(message, "OpenAI", {
+
+        autonomous: true,
+
+        topic: "AI_SELECTED",
+
+        observation: camera,
+
+        responseId: result.responseId,
+
+        requestId: result.requestId
+
+      });
+
+    } catch (error) {
+
+      state.lastError = error.message;
+
+      console.warn(
+
+        "[Mindspace Companion] 自主引導失敗",
+
+        error
+
+      );
+
+      emit("mindspace:companion-guide-error", {
+
+        message: error.message
+
+      });
+
+      return null;
+
     }
 
-    const extensions = [
-      "appearance",
-      "ability",
-      "environment",
-      "story"
-    ];
+  })();
 
-    return extensions[
-      role.guidance.count % extensions.length
-    ];
+  guidePromise = task;
+
+  try {
+
+    return await task;
+
+  } finally {
+
+    if (guidePromise === task) {
+
+      guidePromise = null;
+
+      state.guiding = false;
+
+    }
+
   }
+
+}
 
   /***********************************************
    * 真實 OpenAI 自主引導
