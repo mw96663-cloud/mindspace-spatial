@@ -2129,41 +2129,44 @@
 
       setStatus("正在開啟攝影機……");
 
-      newStream =
+     const cameraManager =
+  window.MindspaceSpatialCameraManager;
 
-        await navigator.mediaDevices.getUserMedia({
+if (cameraManager) {
 
-          audio: false,
+  newStream =
+    await cameraManager.acquireStream();
 
-          video: {
+} else {
 
-            facingMode: {
+  newStream =
+    await navigator.mediaDevices.getUserMedia({
 
-              ideal: "environment"
+      audio: false,
 
-            },
+      video: {
 
-            width: {
+        facingMode: {
+          ideal: "environment"
+        },
 
-              ideal: 1280
+        width: {
+          ideal: 1280
+        },
 
-            },
+        height: {
+          ideal: 720
+        },
 
-            height: {
+        frameRate: {
+          ideal: 30
+        }
 
-              ideal: 720
+      }
 
-            },
+    });
 
-            frameRate: {
-
-              ideal: 30
-
-            }
-
-          }
-
-        });
+}
 
       if (
 
