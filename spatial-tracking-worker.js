@@ -16,25 +16,25 @@
 
 const CONFIG = {
 
-  MAX_POINTS: 16,
+MAX_POINTS: 24,
 
-  MIN_POINTS: 3,
+MIN_POINTS: 3,
 
-  PATCH_RADIUS: 2,
+PATCH_RADIUS: 2,
 
-  SEARCH_RADIUS: 5,
+SEARCH_RADIUS: 5,
 
-  MAX_HISTORY: 100,
+MAX_HISTORY: 100,
 
-  MAX_HISTORY_AGE: 8000,
+MAX_HISTORY_AGE: 8000,
 
-  MAX_TRACKS: 16,
+MAX_TRACKS: 16,
 
-  MAX_PATCH_ERROR: 26,
+MAX_PATCH_ERROR: 26,
 
-  MAX_AI_AGE: 10000,
+MAX_AI_AGE: 15000,
 
-  HOLD_TIME: 4000,
+HOLD_TIME: 10000,
 
   // V3.2 柔性追蹤保護
 
@@ -54,7 +54,7 @@ const CONFIG = {
 
   MIN_SIZE_CHANGE: 0.75,
 
-  RECOVERY_TIME: 4000,
+  RECOVERY_TIME: 10000,
 
   FEATURE_PROTECTION_RADIUS: 1.5
 
@@ -694,11 +694,15 @@ function advanceTrack(track, from, to) {
 
   ) return false;
 
-  if (track.points.length < CONFIG.MIN_POINTS) {
+ if (track.points.length < CONFIG.MIN_POINTS) {
 
-    return false;
+  track.state = "occluded";
 
-  }
+  track.localConfidence = 0;
+
+  return false;
+
+}
 
   const dt = clamp(
 
