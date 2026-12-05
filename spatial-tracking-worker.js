@@ -75,7 +75,13 @@ let pendingTracks = [];
 let rejectedMerges = 0;
 
 let rejectedDuplicates = 0;
+let replayFailures = 0;
 
+let replayRecoveries = 0;
+
+let missingSourceFrames = 0;
+
+let lastDetectionFrameAge = 0;
 /*************************************************
  * 01｜基本工具
  *************************************************/
@@ -948,7 +954,151 @@ function replayCandidate(candidate, sourceFrame) {
   return true;
 
 }
+function retryReplayCandidate(detection, sourceFrame) {
 
+  if (!previous || !sourceFrame) {
+
+    return null;
+
+  }
+
+  const age = previous.time - sourceFrame.time;
+
+  // 過舊的影像不進行第二次補償。
+
+  if (age > 1800 || age < 0) {
+
+    return null;
+
+  }
+
+  const candidate = createCandidate(
+
+    detection,
+
+    sourceFrame
+
+  );
+
+  if (candidate.points.length < CONFIG.MIN_POINTS) {
+
+    return null;
+
+  }
+
+  const newerFrames = history.filter(frame =>
+
+    frame.id > sourceFrame.id
+
+  );
+
+  let last = sourceFrame;
+
+  let index = 0;
+
+  while (index < newerFrames.length) {
+
+    const target = newerFrames[index];
+
+    const trial = {
+
+      ...candidate,
+
+      points: candidate.points.map(point => ({
+
+        ...point
+
+      }))
+
+    };
+
+    if (advanceTrack(trial, last, target)) {
+
+      Object.assign(candidate, trial);
+
+      last = target;
+
+      index++;
+
+      continue;
+
+    }
+
+    // 嘗試跨過一個可能模糊的影格。
+
+    const alternative = newerFrames[index + 1];
+
+    if (
+
+      !alternative ||
+
+      alternative.time - last.time > 150
+
+    ) {
+
+      return null;
+
+    }
+
+    const secondTrial = {
+
+      ...candidate,
+
+      points: candidate.points.map(point => ({
+
+        ...point
+
+      }))
+
+    };
+
+    if (
+
+      !advanceTrack(
+
+        secondTrial,
+
+        last,
+
+        alternative
+
+      )
+
+    ) {
+
+      return null;
+
+    }
+
+    Object.assign(candidate, secondTrial);
+
+    last = alternative;
+
+    index += 2;
+
+  }
+
+  if (
+
+    candidate.points.length < CONFIG.MIN_POINTS ||
+
+    last.id !== previous.id
+
+  ) {
+
+    return null;
+
+  }
+
+  candidate.state = "detected";
+
+  candidate.lastSeen = previous.time;
+
+  candidate.lastAISeen = sourceFrame.time;
+
+  return candidate;
+
+}
 
 /*************************************************
  * 13｜多物件配對
@@ -1774,18 +1924,51 @@ function applyDetections(message) {
     frame.id === message.frameId
 
   );
+if (!sourceFrame || !previous) {
 
-  if (!sourceFrame || !previous) return;
+  missingSourceFrames++;
+
+  publish("detections");
+
+  return;
+
+}
+
+lastDetectionFrameAge = Math.round(
+
+  previous.time - sourceFrame.time
+
+);
 
   let candidates = [];
 
   const now = previous.time;
 
-  // A｜建立候選作品
+ // A｜建立候選作品 V3.4
 
-  for (const detection of message.detections) {
+for (const detection of message.detections) {
 
-    const candidate = createCandidate(
+  let candidate = createCandidate(
+
+    detection,
+
+    sourceFrame
+
+  );
+
+  const replayed = replayCandidate(
+
+    candidate,
+
+    sourceFrame
+
+  );
+
+  if (!replayed) {
+
+    replayFailures++;
+
+    const recovered = retryReplayCandidate(
 
       detection,
 
@@ -1793,40 +1976,41 @@ function applyDetections(message) {
 
     );
 
-    const replayed = replayCandidate(
+    if (recovered) {
 
-      candidate,
+      candidate = recovered;
 
-      sourceFrame
+      replayRecoveries++;
 
-    );
+    } else {
 
-    if (!replayed) {
+      // 無法驗證最新位置時，不使用過期座標。
 
-      if (
-
-        previous.time - sourceFrame.time > 250
-
-      ) continue;
-
-      candidate.points = findFeatures(
-
-        previous,
-
-        candidate
-
-      );
+      continue;
 
     }
 
-    candidate.lastAISeen = sourceFrame.time;
+  }
 
-    candidate.lastSeen = now;
+  if (
 
-    candidates.push(candidate);
+    candidate.points.length < CONFIG.MIN_POINTS
+
+  ) {
+
+    continue;
 
   }
 
+  candidate.lastAISeen = sourceFrame.time;
+
+  candidate.lastSeen = now;
+
+  candidate.state = "detected";
+
+  candidates.push(candidate);
+
+}
   // B｜僅排除高度重複的辨識框
 
   candidates = removeDuplicateCandidates(
@@ -2169,7 +2353,15 @@ diagnostics: {
 
   rejectedDuplicates,
 
-  pendingCount: pendingTracks.length
+  pendingCount: pendingTracks.length,
+
+  replayFailures,
+
+  replayRecoveries,
+
+  missingSourceFrames,
+
+  lastDetectionFrameAge
 
 },
 
@@ -2241,7 +2433,13 @@ self.onmessage = function(event) {
 
   rejectedMerges = 0;
 
-  rejectedDuplicates = 0;
+  replayFailures = 0;
+
+replayRecoveries = 0;
+
+missingSourceFrames = 0;
+
+lastDetectionFrameAge = 0;
 
   return;
 
