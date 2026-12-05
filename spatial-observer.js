@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.3.0",
+  VERSION: "1.4.0",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -46,13 +46,18 @@ const CONFIG = {
  ERROR_RETRY_DELAY: 5000,
 
 VISION_MIN_INTERVAL: 10000,
-VISION_REFRESH_INTERVAL: 30000,
+VISION_REFRESH_INTERVAL: 20000,
 VISION_RETRY_INTERVAL: 15000,
+
+// 近期視覺觀察有效時間
 VISION_MAX_AGE: 45000,
+
+// 歷史視覺記憶保留時間
+VISION_MEMORY_AGE: 120000,
+
 VISION_MAX_SIZE: 960,
 VISION_JPEG_QUALITY: 0.85,
 VISION_SIZE_CHANGE: 0.18
-
 };
 
 
@@ -69,7 +74,13 @@ const visionState = {
   requestCount: 0,
 
   successCount: 0,
+  discardedCount: 0,
 
+changedDuringRequestCount: 0,
+
+lastDiscardReason: "",
+
+lastResponseAt: 0,
   lastError: "",
 
   latest: null,
@@ -180,14 +191,13 @@ function getVisionVideo() {
 
 }
 
-
 function getVisionSignature() {
 
   return Array.from(records.values())
 
     .filter(function(record) {
 
-      return record.visible && record.stable;
+      return record.visible;
 
     })
 
@@ -197,9 +207,19 @@ function getVisionSignature() {
 
         id: record.id,
 
+        bornAt: record.bornAt,
+
         width: record.width,
 
-        height: record.height
+        height: record.height,
+
+        stable: record.stable,
+
+        moving:
+
+          record.speed >
+
+          CONFIG.MAX_STABLE_SPEED
 
       };
 
@@ -207,7 +227,9 @@ function getVisionSignature() {
 
     .sort(function(a, b) {
 
-      return String(a.id).localeCompare(String(b.id));
+      return String(a.id).localeCompare(
+        String(b.id)
+      );
 
     });
 
@@ -258,7 +280,60 @@ function visionChanged(previous, current) {
 
 }
 
+/***********************************************
+ * V1.4｜視覺身分與診斷
+ ***********************************************/
 
+function sameVisionIdentities(previous, current) {
+
+  if (
+
+    !Array.isArray(previous) ||
+
+    !Array.isArray(current) ||
+
+    previous.length !== current.length
+
+  ) {
+
+    return false;
+
+  }
+
+  return current.every(function(item, index) {
+
+    const old = previous[index];
+
+    return Boolean(
+
+      old &&
+
+      String(old.id) === String(item.id) &&
+
+      old.bornAt === item.bornAt
+
+    );
+
+  });
+
+}
+
+
+function discardVision(reason) {
+
+  visionState.discardedCount++;
+
+  visionState.lastDiscardReason = reason;
+
+  console.warn(
+
+    "[Mindspace Observer] Vision 未採用",
+
+    reason
+
+  );
+
+}
 function captureVisionImage(video) {
 
   const canvas = document.createElement("canvas");
@@ -418,29 +493,53 @@ function compactVisionObservation(observation) {
  * 取得有效視覺記憶
  ***********************************************/
 
+/***********************************************
+ * V1.4｜近期觀察與歷史視覺記憶
+ ***********************************************/
+
 function getVisionContext() {
 
   const latest = visionState.latest;
 
   const video = getVisionVideo();
 
+  const ai = getAI();
+
+  const voice = getVoice();
+
   if (
 
     !state.running ||
-
-    !state.trackerRunning ||
 
     !latest ||
 
     !video ||
 
+    !ai ||
+
+    !ai.isAuthorized() ||
+
+    !voice ||
+
+    !voice.getStatus().enabled ||
+
     document.hidden ||
 
-    video.srcObject !== visionState.sourceStream ||
+    video.srcObject !== visionState.sourceStream
 
-    Date.now() - latest.capturedAt >
+  ) {
 
-      CONFIG.VISION_MAX_AGE
+    return null;
+
+  }
+
+  const age = Date.now() - latest.capturedAt;
+
+  if (
+
+    age < 0 ||
+
+    age > CONFIG.VISION_MEMORY_AGE
 
   ) {
 
@@ -450,39 +549,118 @@ function getVisionContext() {
 
   const current = getVisionSignature();
 
-  if (visionChanged(latest.signature, current)) {
+  const sameIdentities = sameVisionIdentities(
 
-    return null;
+    latest.signature,
 
-  }
+    current
+
+  );
+
+  const geometryChanged = visionChanged(
+
+    latest.signature,
+
+    current
+
+  );
+
+  const recent = Boolean(
+
+    state.trackerRunning &&
+
+    current.length > 0 &&
+
+    sameIdentities &&
+
+    !geometryChanged &&
+
+    !latest.changedDuringRequest &&
+
+    age <= CONFIG.VISION_MAX_AGE
+
+  );
+
+  const currentIds = current.map(function(item) {
+
+    return String(item.id);
+
+  });
+
+  const observedIds = latest.signature.map(
+
+    function(item) {
+
+      return String(item.id);
+
+    }
+
+  );
+
+  const memoryStatus = recent
+
+    ? "RECENT_OBSERVATION"
+
+    : "HISTORICAL_OBSERVATION";
 
   return {
 
     provider: "OpenAI",
 
+    model: latest.model,
+
     capturedAt: latest.capturedAt,
 
-    ageSeconds: Math.round(
+    receivedAt: latest.receivedAt,
 
-      (Date.now() - latest.capturedAt) / 1000
-
-    ),
+    ageSeconds: Math.round(age / 1000),
 
     responseId: latest.responseId,
 
     requestId: latest.requestId,
 
+    memoryStatus: memoryStatus,
+
+    isRecent: recent,
+
+    isLive: false,
+
+    sameIdentities: sameIdentities,
+
+    geometryChanged: geometryChanged,
+
+    changedDuringRequest:
+
+      Boolean(latest.changedDuringRequest),
+
+    observedTrackIds: observedIds,
+
+    currentTrackIds: currentIds,
+
+    currentVisibleCount: current.length,
+
     observation: clone(latest.observation),
 
-    scope: "整體桌面影像，尚未精準配對個別追蹤角色"
+    scope:
+
+      "真實 OpenAI 桌面影像觀察，尚未精準配對個別作品部位",
+
+    instruction: recent
+
+      ? "這是近期攝影機觀察，可以自然描述觀察到的顏色、形狀與結構，但不是即時影像。"
+
+      : "這是先前的真實攝影機觀察，只能作為歷史記憶。請使用剛才看到、之前看到等說法，不得假設現在仍然相同，也不得據此選擇其他作品或確認部位座標。"
 
   };
 
 }
 
-
 /***********************************************
  * 真實 OpenAI Vision 自動請求
+ ***********************************************/
+
+/***********************************************
+ * V1.4｜真實 OpenAI 持續視覺觀察
  ***********************************************/
 
 async function observeVisionAutomatically() {
@@ -525,6 +703,8 @@ async function observeVisionAutomatically() {
 
     !voiceStatus.enabled ||
 
+    !companionStatus.enabled ||
+
     companionStatus.quietMode
 
   ) {
@@ -536,6 +716,8 @@ async function observeVisionAutomatically() {
   const video = getVisionVideo();
 
   if (!video) return;
+
+  // 攝影機更換時，清除舊來源的視覺記憶。
 
   if (
 
@@ -567,13 +749,32 @@ async function observeVisionAutomatically() {
 
   const signature = getVisionSignature();
 
-  const changed = visionChanged(
+  // 沒有可見作品時暫停請求，
+  // 但不立即清除之前的視覺記憶。
 
-    visionState.signature,
+  if (!signature.length) {
 
-    signature
+    return;
 
-  );
+  }
+
+  const changed =
+
+    !sameVisionIdentities(
+
+      visionState.signature,
+
+      signature
+
+    ) ||
+
+    visionChanged(
+
+      visionState.signature,
+
+      signature
+
+    );
 
   const refreshDue = (
 
@@ -599,24 +800,15 @@ async function observeVisionAutomatically() {
 
   }
 
-  // 沒有穩定作品時，不持續消耗 Vision 額度。
-  // 原本的自主語音陪玩仍然正常進行。
-
-  if (!signature.length) {
-
-    visionState.latest = null;
-
-    return;
-
-  }
-
   if (
 
     !changed &&
 
     !refreshDue &&
 
-    visionState.latest
+    visionState.latest &&
+
+    !visionState.latest.changedDuringRequest
 
   ) {
 
@@ -630,9 +822,7 @@ async function observeVisionAutomatically() {
 
   const sourceStream = video.srcObject;
 
-  const previous = visionState.latest ||
-
-    visionState.previous;
+  const previous = visionState.latest;
 
   visionState.busy = true;
 
@@ -660,43 +850,29 @@ async function observeVisionAutomatically() {
 
         tracking: signature.slice(0, 8),
 
-        previousObservation: previous
+        previousObservation:
 
-          ? previous.observation
+          previous &&
 
-          : null,
+          now - previous.capturedAt <=
+
+            CONFIG.VISION_MEMORY_AGE
+
+            ? previous.observation
+
+            : null,
 
         instruction:
 
-          "觀察最新積木造型。前一次觀察僅供比較，不代表目前畫面仍相同。忽略人物及私人資訊，不替兒童決定作品身分。"
+          "請觀察這張攝影機影像中的實體積木作品。描述實際看見的顏色、外型、結構與排列。兒童可能正在移動、拆解或拼接積木，不要求作品靜止。前一次觀察僅供比較，不代表目前仍相同。忽略人物與私人資訊，不替兒童決定作品身分。"
 
       }
 
     );
 
-    if (
+    visionState.lastResponseAt = Date.now();
 
-      generation !== visionState.generation ||
-
-      observerGeneration !== state.generation ||
-
-      !state.running ||
-
-      !state.trackerRunning ||
-
-      document.hidden ||
-
-      !ai.isAuthorized() ||
-
-      !getVisionVideo() ||
-
-      video.srcObject !== sourceStream
-
-    ) {
-
-      return;
-
-    }
+    // 驗證真實 OpenAI 回應。
 
     if (
 
@@ -720,15 +896,105 @@ async function observeVisionAutomatically() {
 
     }
 
+    // 以下情況必須拒絕舊來源資料。
+
     if (
 
-      visionChanged(signature, getVisionSignature()) ||
+      generation !== visionState.generation ||
 
-      Date.now() - now > CONFIG.VISION_MAX_AGE
+      observerGeneration !== state.generation
 
     ) {
 
+      discardVision("SESSION_CHANGED");
+
       return;
+
+    }
+
+    if (
+
+      !state.running ||
+
+      document.hidden ||
+
+      !ai.isAuthorized() ||
+
+      !voice.getStatus().enabled ||
+
+      companion.getStatus().quietMode
+
+    ) {
+
+      discardVision("OBSERVATION_STOPPED");
+
+      return;
+
+    }
+
+    const currentVideo = getVisionVideo();
+
+    if (
+
+      !currentVideo ||
+
+      currentVideo.srcObject !== sourceStream
+
+    ) {
+
+      discardVision("CAMERA_SOURCE_CHANGED");
+
+      return;
+
+    }
+
+    const receivedAt = Date.now();
+
+    if (
+
+      receivedAt - now >
+
+      CONFIG.VISION_MEMORY_AGE
+
+    ) {
+
+      discardVision("RESPONSE_TOO_OLD");
+
+      return;
+
+    }
+
+    const currentSignature = getVisionSignature();
+
+    const changedDuringRequest = Boolean(
+
+      !state.trackerRunning ||
+
+      !sameVisionIdentities(
+
+        signature,
+
+        currentSignature
+
+      ) ||
+
+      visionChanged(
+
+        signature,
+
+        currentSignature
+
+      )
+
+    );
+
+    // 即使作品在 API 辨識期間移動，
+    // 仍保留這次真實觀察，
+    // 但標記為歷史資料。
+
+    if (changedDuringRequest) {
+
+      visionState.changedDuringRequestCount++;
 
     }
 
@@ -738,6 +1004,8 @@ async function observeVisionAutomatically() {
 
       capturedAt: now,
 
+      receivedAt: receivedAt,
+
       responseId: result.responseId,
 
       requestId: result.requestId,
@@ -745,6 +1013,10 @@ async function observeVisionAutomatically() {
       model: result.model,
 
       signature: signature,
+
+      changedDuringRequest:
+
+        changedDuringRequest,
 
       observation: compactVisionObservation(
 
@@ -754,47 +1026,77 @@ async function observeVisionAutomatically() {
 
     };
 
-    // 僅保留最近兩次觀察，不建立無限記憶鏈。
-
     visionState.signature = signature;
 
-    visionState.lastSuccessAt = Date.now();
+    visionState.lastSuccessAt = receivedAt;
 
     visionState.successCount++;
 
-    emit("mindspace:observer-vision-updated", {
+    visionState.lastError = "";
 
-      provider: "OpenAI",
+    visionState.lastDiscardReason = "";
 
-      responseId: result.responseId,
+    emit(
 
-      requestId: result.requestId,
+      "mindspace:observer-vision-updated",
 
-      observation: clone(
+      {
 
-        visionState.latest.observation
+        provider: "OpenAI",
 
-      )
+        responseId: result.responseId,
 
-    });
+        requestId: result.requestId,
+
+        changedDuringRequest:
+
+          changedDuringRequest,
+
+        observation: clone(
+
+          visionState.latest.observation
+
+        )
+
+      }
+
+    );
 
     console.info(
 
-      "[Mindspace Observer] 真實 Vision 觀察完成",
+      "[Mindspace Observer] V1.4 真實 Vision 觀察已保存",
 
-      visionState.latest
+      {
+
+        successCount:
+
+          visionState.successCount,
+
+        changedDuringRequest:
+
+          changedDuringRequest,
+
+        observation:
+
+          visionState.latest.observation
+
+      }
 
     );
 
   } catch (error) {
 
-    visionState.lastError = String(error.message);
+    visionState.lastError = String(
+
+      error.message || error
+
+    );
 
     console.warn(
 
       "[Mindspace Observer Vision]",
 
-      error.message
+      visionState.lastError
 
     );
 
@@ -805,35 +1107,6 @@ async function observeVisionAutomatically() {
   }
 
 }
-
-  function getTracker() {
-    return window.MindspaceSpatialTracker || null;
-  }
-
-  function getCompanion() {
-    return window.MindspaceSpatialCompanion || null;
-  }
-
-  function getVoice() {
-    return window.MindspaceSpatialVoice || null;
-  }
-
-  function getAI() {
-    return window.MindspaceSpatialAI || null;
-  }
-
-  function emit(name, detail) {
-
-    window.dispatchEvent(
-      new CustomEvent(name, {
-        detail: detail || {}
-      })
-    );
-  }
-
-  function clone(value) {
-    return JSON.parse(JSON.stringify(value));
-  }
 
   /***********************************************
    * 作品觀察資料
@@ -1643,10 +1916,17 @@ const vision = getVisionContext();
 
    observationLimit: vision
 
-  ? "具有近期 OpenAI Vision 桌面觀察，但不可將推測當成兒童確認的事實，也不可假裝知道精準部位座標。"
+  ? (
+
+      vision.isRecent
+
+        ? "具有近期真實 OpenAI Vision 觀察，可以描述觀察到的積木顏色、形狀與結構，但不可假裝知道精準部位座標。"
+
+        : "具有先前真實 OpenAI Vision 觀察，僅可作為歷史記憶，不可假設現在畫面仍相同。"
+
+    )
 
   : "目前只有追蹤資訊，不能確認實際造型或顏色。"
-    };
 
     const result = await companion.guide(
 
@@ -1842,12 +2122,6 @@ function observe() {
   ) {
 
     state.trackerRunning = false;
-
-    if (visionState.sourceStream) {
-
-      resetVision();
-
-    }
 
     updateMissing(new Set(), now);
 
@@ -2158,34 +2432,61 @@ vision: {
 
   busy: visionState.busy,
 
-  requestCount: visionState.requestCount,
+  requestCount:
 
-  successCount: visionState.successCount,
+    visionState.requestCount,
 
-  lastSuccessAt: visionState.lastSuccessAt,
+  successCount:
 
-  lastError: visionState.lastError,
+    visionState.successCount,
 
-  hasValidObservation: Boolean(getVisionContext())
+  discardedCount:
+
+    visionState.discardedCount,
+
+  changedDuringRequestCount:
+
+    visionState.changedDuringRequestCount,
+
+  lastSuccessAt:
+
+    visionState.lastSuccessAt,
+
+  lastResponseAt:
+
+    visionState.lastResponseAt,
+
+  lastError:
+
+    visionState.lastError,
+
+  lastDiscardReason:
+
+    visionState.lastDiscardReason,
+
+  hasValidObservation:
+
+    Boolean(getVisionContext()),
+
+  memoryStatus:
+
+    getVisionContext()
+
+      ? getVisionContext().memoryStatus
+
+      : "NO_OBSERVATION",
+
+  hasRecentObservation:
+
+    Boolean(
+
+      getVisionContext() &&
+
+      getVisionContext().isRecent
+
+    )
 
 }
-    };
-  }
-
-  function getRecords() {
-
-    return clone(
-      Array.from(records.values())
-    );
-  }
-
-  function getActiveRecord() {
-
-    const record = records.get(state.activeId);
-
-    return record ? clone(record) : null;
-  }
-
   /***********************************************
    * 生命週期
    ***********************************************/
