@@ -12,44 +12,53 @@
 
   "use strict";
 
-  const CONFIG = {
+   const CONFIG = {
 
-    VERSION: "3.3.0",
+  VERSION: "3.4.0",
 
-    MODEL_VERSION: 3,
+  MODEL_VERSION: 3,
 
-    WORKER_URL:
+  WORKER_URL:
+    "./spatial-tracking-worker.js?v=3.4.0",
 
-      "./spatial-tracking-worker.js?v=3.3.0",
+  // AI 自適應掃描
+  AI_INTERVAL: 1200,
 
-    AI_INTERVAL: 1200,
+  AI_RECOVERY_INTERVAL: 1100,
 
-    AI_WIDTH: 640,
+  AI_STABLE_INTERVAL: 1800,
 
-    LOCAL_WIDTH: 320,
+  AI_MIN_INTERVAL: 1100,
 
-    LOCAL_INTERVAL: 33,
+  AI_CAPTURE_PRIORITY_TIMEOUT: 250,
 
-    JPEG_QUALITY: 0.8,
+  AI_WIDTH: 640,
 
-    MIN_CONFIDENCE: 0.40,
+  LOCAL_WIDTH: 320,
 
-    MAX_TRACKS: 16,
+  LOCAL_INTERVAL: 33,
 
-    SMOOTHING: 35,
+  JPEG_QUALITY: 0.8,
 
-    FADE_TIME: 650,
+  MIN_CONFIDENCE: 0.40,
 
-OCCLUSION_GRACE: 8500,
+  MAX_TRACKS: 16,
 
-OCCLUSION_FADE: 1500,
-RECOVERY_SMOOTHING: 40,
+  SMOOTHING: 35,
 
-    MAX_ERRORS: 5,
+  FADE_TIME: 650,
 
-    WORKER_TIMEOUT: 12000
+  OCCLUSION_GRACE: 8500,
 
-  };
+  OCCLUSION_FADE: 1500,
+
+  RECOVERY_SMOOTHING: 40,
+
+  MAX_ERRORS: 5,
+
+  WORKER_TIMEOUT: 12000
+
+};
 
 
   /***********************************************
@@ -115,9 +124,9 @@ RECOVERY_SMOOTHING: 40,
 
   let dailyLimit = 1800;
 
-  let errorCount = 0;
+let errorCount = 0;
 
-  let state = "idle";
+let state = "idle";
 
   let message = "等待啟動";
 
@@ -132,6 +141,31 @@ RECOVERY_SMOOTHING: 40,
   let featureCount = 0;
 
   let workerLatency = 0;
+  let scanMode = "NORMAL";
+
+let capturePriorityUntil = 0;
+
+let lastAIRequestAt = 0;
+
+let recoveryStartedAt = 0;
+
+let lastRecoveryMs = 0;
+
+let recoveryCount = 0;
+
+let recoveryRequests = 0;
+
+let lastDetectionFrameAge = 0;
+
+let replayFailures = 0;
+
+let replayRecoveries = 0;
+
+let missingSourceFrames = 0;
+
+let scanTimerDueAt = 0;
+
+let retryNotBefore = 0;
   let mergeDiagnostics = {
 
   rejectedMerges: 0,
@@ -418,7 +452,25 @@ RECOVERY_SMOOTHING: 40,
   function applyWorkerTracks(data) {
 
   const now = performance.now();
+if (data.diagnostics) {
 
+  replayFailures =
+
+    data.diagnostics.replayFailures || 0;
+
+  replayRecoveries =
+
+    data.diagnostics.replayRecoveries || 0;
+
+  missingSourceFrames =
+
+    data.diagnostics.missingSourceFrames || 0;
+
+  lastDetectionFrameAge =
+
+    data.diagnostics.lastDetectionFrameAge || 0;
+
+}
   if (data.diagnostics) {
 
     mergeDiagnostics = {
@@ -561,7 +613,7 @@ if (item.state === "detected") {
       }
 
     }
-
+updateScanMode(now);
   }
 
 
@@ -766,7 +818,17 @@ if (item.state === "detected") {
       now - lastLocal < CONFIG.LOCAL_INTERVAL
 
     ) return;
+// AI 正等待擷取影格時，暫時讓出 Worker。
 
+if (
+
+  capturePriorityUntil > performance.now()
+
+) {
+
+  return;
+
+}
     if (video.currentTime === lastVideoTime) {
 
       return;
@@ -928,21 +990,191 @@ if (item.state === "detected") {
    * 14｜AI 辨識排程
    ***********************************************/
 
-  function schedule(delay) {
+  function getScanInterval() {
 
-    clearTimeout(timer);
+  if (scanMode === "RECOVERY") {
 
-    if (!running || document.hidden) return;
+    return CONFIG.AI_RECOVERY_INTERVAL;
 
-    timer = setTimeout(
+  }
 
-      detectFrame,
+  if (scanMode === "STABLE") {
 
-      Math.max(0, delay)
+    return CONFIG.AI_STABLE_INTERVAL;
+
+  }
+
+  return CONFIG.AI_INTERVAL;
+
+}
+
+
+function updateScanMode(now = performance.now()) {
+
+  const allTracks = Array.from(tracks.values());
+
+  const recovering = allTracks.some(track =>
+
+    !track.removedAt &&
+
+    (
+      track.state === "occluded" ||
+
+      (
+        track.state === "detected" &&
+
+        track.featureCount <= 3
+      )
+    )
+
+  );
+
+  const detected = allTracks.filter(track =>
+
+    !track.removedAt &&
+
+    track.state === "detected"
+
+  );
+
+  const stable =
+
+    detected.length > 0 &&
+
+    detected.length === allTracks.length &&
+
+    detected.every(track =>
+
+      track.confidence >= 0.65 &&
+
+      track.featureCount >= 8 &&
+
+      track.speed <= 0.015
 
     );
 
+  const previousMode = scanMode;
+
+  if (recovering) {
+
+    scanMode = "RECOVERY";
+
+    if (!recoveryStartedAt) {
+
+      recoveryStartedAt = now;
+
+    }
+
+  } else if (stable) {
+
+    scanMode = "STABLE";
+
+  } else {
+
+    scanMode = "NORMAL";
+
   }
+
+  if (
+
+    previousMode === "RECOVERY" &&
+
+    !recovering &&
+
+    recoveryStartedAt
+
+  ) {
+
+    if (detected.length > 0) {
+
+      lastRecoveryMs = Math.round(
+
+        now - recoveryStartedAt
+
+      );
+
+      recoveryCount++;
+
+    }
+
+    recoveryStartedAt = 0;
+
+  }
+
+  if (
+
+    scanMode === "RECOVERY" &&
+
+    previousMode !== "RECOVERY" &&
+
+    !inFlight &&
+
+    errorCount === 0
+
+  ) {
+
+    const earliest = Math.max(
+
+      now,
+
+      lastAIRequestAt + CONFIG.AI_MIN_INTERVAL,
+
+      retryNotBefore
+
+    );
+
+    if (
+
+      !timer ||
+
+      scanTimerDueAt > earliest
+
+    ) {
+
+      schedule(earliest - now);
+
+    }
+
+  }
+
+}
+
+
+function schedule(delay) {
+
+  clearTimeout(timer);
+
+  timer = null;
+
+  scanTimerDueAt = 0;
+
+  if (!running || document.hidden) return;
+
+  const now = performance.now();
+
+  const wait = Math.max(
+
+    0,
+
+    delay,
+
+    retryNotBefore - now
+
+  );
+
+  scanTimerDueAt = now + wait;
+
+  timer = setTimeout(() => {
+
+    timer = null;
+
+    scanTimerDueAt = 0;
+
+    detectFrame();
+
+  }, wait);
+
+}
 
 
   /***********************************************
@@ -989,13 +1221,45 @@ if (item.state === "detected") {
 
     }
 
-    if (workerBusy) {
+   const now = performance.now();
 
-      schedule(25);
+const minimumWait =
 
-      return;
+  CONFIG.AI_MIN_INTERVAL -
 
-    }
+  (now - lastAIRequestAt);
+
+if (
+
+  lastAIRequestAt > 0 &&
+
+  minimumWait > 0
+
+) {
+
+  schedule(minimumWait);
+
+  return;
+
+}
+
+if (workerBusy) {
+
+  if (capturePriorityUntil <= now) {
+
+    capturePriorityUntil =
+
+      now + CONFIG.AI_CAPTURE_PRIORITY_TIMEOUT;
+
+  }
+
+  schedule(25);
+
+  return;
+
+}
+
+capturePriorityUntil = 0;
 
     const session = generation;
 
@@ -1003,7 +1267,7 @@ if (item.state === "detected") {
 
     const startedAt = performance.now();
 
-    let nextDelay = CONFIG.AI_INTERVAL;
+    let nextDelay = getScanInterval();
 
     inFlight = true;
 
@@ -1019,7 +1283,15 @@ if (item.state === "detected") {
 
       }
 
-      const result = await AI.detect(frame.image);
+      lastAIRequestAt = performance.now();
+
+if (scanMode === "RECOVERY") {
+
+  recoveryRequests++;
+
+}
+
+const result = await AI.detect(frame.image);
 
       if (
 
@@ -1153,15 +1425,17 @@ if (item.state === "detected") {
 
       });
 
-      nextDelay = Math.max(
+ retryNotBefore = 0;
 
-        100,
+nextDelay = Math.max(
 
-        CONFIG.AI_INTERVAL -
+  100,
 
-        (performance.now() - startedAt)
+  getScanInterval() -
 
-      );
+  (performance.now() - lastAIRequestAt)
+
+);
 
     } catch (error) {
 
@@ -1196,7 +1470,9 @@ if (item.state === "detected") {
         )
 
       );
+      retryNotBefore =
 
+  performance.now() + nextDelay;
       if (errorCount >= CONFIG.MAX_ERRORS) {
 
         stop("error");
@@ -1489,11 +1765,39 @@ function update(now = performance.now()) {
 
     fpsStartedAt = 0;
 
-    workerLatency = 0;
+   workerLatency = 0;
 
-    errorCount = 0;
+errorCount = 0;
 
-    clearTracks();
+// V3.4.0 自適應掃描狀態重設
+
+scanMode = "NORMAL";
+
+capturePriorityUntil = 0;
+
+lastAIRequestAt = 0;
+
+recoveryStartedAt = 0;
+
+lastRecoveryMs = 0;
+
+recoveryCount = 0;
+
+recoveryRequests = 0;
+
+lastDetectionFrameAge = 0;
+
+replayFailures = 0;
+
+replayRecoveries = 0;
+
+missingSourceFrames = 0;
+
+scanTimerDueAt = 0;
+
+retryNotBefore = 0;
+
+clearTracks();
 
     try {
 
@@ -1537,7 +1841,15 @@ function update(now = performance.now()) {
   function stop(reason = "stopped") {
 
     running = false;
+capturePriorityUntil = 0;
 
+scanMode = "NORMAL";
+
+recoveryStartedAt = 0;
+
+scanTimerDueAt = 0;
+
+retryNotBefore = 0;
     generation++;
 
     clearTimeout(timer);
@@ -1686,7 +1998,33 @@ function update(now = performance.now()) {
     return {
 
       version: CONFIG.VERSION,
+scanMode,
 
+scanInterval: getScanInterval(),
+
+recoveryCount,
+
+recoveryRequests,
+
+lastRecoveryMs,
+
+recoveringForMs: recoveryStartedAt
+
+  ? Math.round(
+
+      performance.now() - recoveryStartedAt
+
+    )
+
+  : 0,
+
+lastDetectionFrameAge,
+
+replayFailures,
+
+replayRecoveries,
+
+missingSourceFrames,
       mode: "worker-feature-motion",
 
       running,
@@ -1877,7 +2215,7 @@ latency,
 
   console.log(
 
-    "Mindspace Spatial Tracker V3.2 Ready"
+    "Mindspace Spatial Tracker V3.4 Ready"
 
   );
 
