@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.3.0",
+    VERSION: "1.4.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -429,101 +429,165 @@
    * 指尖定位接口
    ***********************************************/
 
-  function askPartPosition(part, style) {
+  function askPartPosition(part, style, options) {
 
-    const role = getActiveRole();
-    const partName = cleanText(part);
+  const role = getActiveRole();
 
-    if (
-      !state.enabled ||
-      state.busy ||
-      state.guiding ||
-      !role ||
-      !partName
-    ) {
-      return null;
-    }
+  const partName = cleanText(part);
 
-    state.pending = {
-      type: "ANCHOR",
-      roleId: role.id,
-      part: partName,
-      style: cleanText(style) || "basic",
-      createdAt: Date.now()
-    };
+  const settings = options || {};
 
-    emit(
-      "mindspace:companion-anchor-request",
-      clone(state.pending)
-    );
+  const ai = getAI();
 
-    return reply(
-      "你可以用手指告訴我，" +
-      partName +
-      "想長在哪裡嗎？",
-      "local"
-    );
+  if (
+    !state.enabled ||
+    !ai ||
+    !ai.isAuthorized() ||
+    (state.busy && !settings.fromAI) ||
+    state.guiding ||
+    !role ||
+    !partName
+  ) {
+    return null;
   }
 
-  function confirmAnchor(position) {
+  clearPending("new-anchor-request");
 
-    const pending = state.pending;
+  state.pending = {
+    type: "ANCHOR",
+    roleId: role.id,
+    part: partName.slice(0, 100),
+    style: cleanText(style).slice(0, 300)
+      || "basic",
+    imagePrompt: cleanText(
+      settings.imagePrompt
+    ).slice(0, 3000),
+    createdAt: Date.now()
+  };
 
-    if (
-      !state.enabled ||
-      !pending ||
-      pending.type !== "ANCHOR" ||
-      !position ||
-      cleanText(position.roleId) !== pending.roleId ||
-      !Number.isFinite(position.x) ||
-      !Number.isFinite(position.y)
-    ) {
-      return false;
-    }
+  emit(
+    "mindspace:companion-anchor-request",
+    clone(state.pending)
+  );
 
-    const role = state.roles.get(pending.roleId);
+  return reply(
+    "你想讓" +
+    partName +
+    "長在哪裡呢？可以用手指告訴我喔！",
+    "local"
+  );
+}
 
-    if (!role) return false;
+ function confirmAnchor(position) {
 
-    const attachment = {
-      id:
-        role.id +
-        "-part-" +
-        Date.now() +
-        "-" +
-        role.attachments.length,
+  const pending = state.pending;
 
-      part: pending.part,
-      style: pending.style,
+  const ai = getAI();
 
-      anchor: {
-        x: position.x,
-        y: position.y
-      },
+  if (
+    !state.enabled ||
+    !ai ||
+    !ai.isAuthorized() ||
+    !pending ||
+    pending.type !== "ANCHOR" ||
+    !position ||
+    position.confirmed !== true ||
+    cleanText(position.roleId) !==
+      pending.roleId ||
+    state.activeRoleId !== pending.roleId ||
+    !Number.isFinite(position.x) ||
+    !Number.isFinite(position.y) ||
+    !Number.isFinite(position.u) ||
+    !Number.isFinite(position.v) ||
+    position.u < 0 ||
+    position.u > 1 ||
+    position.v < 0 ||
+    position.v > 1 ||
+    !Number.isFinite(position.cameraSession)
+  ) {
+    return false;
+  }
 
-      status: "pending-render",
-      createdAt: Date.now()
-    };
+  const role = state.roles.get(
+    pending.roleId
+  );
 
-    role.attachments.push(attachment);
+  if (!role) return false;
 
-    role.progress.appearance = true;
+  const attachment = {
 
-    clearPending("anchor-confirmed");
+    id:
+      role.id +
+      "-part-" +
+      Date.now() +
+      "-" +
+      role.attachments.length,
 
-    emit("mindspace:companion-attachment-request", {
+    part: pending.part,
+
+    style: pending.style,
+
+    imagePrompt:
+      pending.imagePrompt || "",
+
+    anchor: {
+
+      roleId: role.id,
+
+      trackId: position.trackId,
+
+      trackBornAt:
+        position.trackBornAt,
+
+      cameraSession:
+        position.cameraSession,
+
+      x: position.x,
+
+      y: position.y,
+
+      u: position.u,
+
+      v: position.v,
+
+      pixelX: position.pixelX,
+
+      pixelY: position.pixelY,
+
+      mode: "2D_BOUNDING_BOX",
+
+      confirmedAt: Date.now()
+
+    },
+
+    status: "pending-render",
+
+    createdAt: Date.now()
+
+  };
+
+  role.attachments.push(attachment);
+
+  role.progress.appearance = true;
+
+  clearPending("anchor-confirmed");
+
+  emit(
+    "mindspace:companion-attachment-request",
+    {
       roleId: role.id,
       attachment: clone(attachment),
       source: "local"
-    });
+    }
+  );
 
-    reply(
-      "好，我記住你指定的位置了！",
-      "local"
-    );
+  reply(
+    "好，我記住你指定的位置了！",
+    "local"
+  );
 
-    return attachment;
-  }
+  return attachment;
+}
 
   /***********************************************
    * 建立 AI 世界資訊
@@ -772,8 +836,12 @@ if (JSON.stringify(context).length > 5700) {
 
   if (
     !state.enabled ||
-    state.quietMode ||
-    state.busy ||
+state.quietMode ||
+(
+  state.pending &&
+  state.pending.type === "ANCHOR"
+) ||
+state.busy ||
     state.guiding ||
     !ai ||
     !ai.isAuthorized()
@@ -1186,9 +1254,9 @@ if (JSON.stringify(context).length > 5700) {
 
     if (role) {
 
-      const basicPart = normalized.match(
-        /^(?:我想要|我要|我想加|幫它加|幫牠加|加上)(?:一雙|一個|一對|兩個)?(眼睛|嘴巴|鼻子|耳朵|翅膀|觸角|尾巴)$/
-      );
+     const basicPart = normalized.match(
+  /^(?:我想要|我要|我想加|我想讓它長出|我想讓牠長出|讓它長出|讓牠長出|幫它加|幫牠加|加上)(?:一雙|一個|一對|兩個|兩隻|一隻|兩片|一片)?(眼睛|嘴巴|鼻子|耳朵|翅膀|觸角|尾巴)$/
+);
 
       if (basicPart) {
 
@@ -1203,26 +1271,77 @@ if (JSON.stringify(context).length > 5700) {
 
     // 手指定位確認。
 
-    if (
-      pending &&
-      pending.type === "ANCHOR" &&
-      /^(這裡|這邊|這個地方|就是這裡)$/
-        .test(normalized)
-    ) {
+   // 手指定位確認。
 
-      emit(
-        "mindspace:companion-anchor-confirm-request",
-        {
-          roleId: pending.roleId,
-          part: pending.part
-        }
-      );
+if (
+  pending &&
+  pending.type === "ANCHOR" &&
+  /^(這裡|這邊|這個地方|就是這裡|就是這邊|在這裡|在這邊|長在這裡|長在這邊|放在這裡|放在這邊|這個位置)$/
+    .test(normalized)
+) {
 
-      return reply(
-        "好，我來看看你指的位置。",
-        "local"
-      );
-    }
+  const bridge =
+    window.MindspaceSpatialAnchorBridge;
+
+  if (!bridge) {
+
+    return reply(
+      "我現在還看不到你指的位置，可以再試一次嗎？",
+      "local"
+    );
+
+  }
+
+  const result = bridge.confirm(
+    clone(pending)
+  );
+
+  if (
+    result &&
+    result.success
+  ) {
+
+    // confirmAnchor 已經發出語音回覆。
+    // 不再次呼叫 reply，避免重複朗讀。
+
+    return {
+      success: true,
+      source: "local",
+      attachment: result.attachment
+    };
+
+  }
+
+  const currentPending = state.pending;
+
+  if (
+    !currentPending ||
+    currentPending.type !== "ANCHOR"
+  ) {
+
+    return reply(
+      "我們再確認一次，你想把造型加在哪個作品上呢？",
+      "local"
+    );
+
+  }
+
+  // 重新開始定位等待，
+  // 不沿用上一次失敗的定位紀錄。
+
+  state.pending.createdAt = Date.now();
+
+  emit(
+    "mindspace:companion-anchor-request",
+    clone(state.pending)
+  );
+
+  return reply(
+    "我還沒看清楚，你可以再指一次給我看嗎？",
+    "local"
+  );
+
+}
 
     // 兒童明確命名，不需要等待固定問題。
 
@@ -1388,7 +1507,106 @@ if (JSON.stringify(context).length > 5700) {
       }
 
       const role = state.roles.get(roleId);
+     /***********************************************
+ * OpenAI 自由造型需求
+ * 先確認位置，再進入後續圖片生成。
+ ***********************************************/
 
+if (command.intent === "ATTACHMENT") {
+
+  if (
+    result.success !== true ||
+    result.provider !== "OpenAI" ||
+    !(result.responseId || result.requestId)
+  ) {
+
+    throw new Error(
+      "沒有取得可驗證的 OpenAI 造型需求"
+    );
+
+  }
+
+  if (
+    !role ||
+    state.activeRoleId !== roleId
+  ) {
+
+    return reply(
+      "你想把這個造型加在哪一個積木作品上呢？",
+      "local"
+    );
+
+  }
+
+  const partName = cleanText(
+    (
+      command.anchor &&
+      command.anchor.part
+    ) ||
+    command.name ||
+    command.description
+  ).slice(0, 100);
+
+  if (!partName) {
+
+    return reply(
+      "你想幫它加上什麼樣的造型呢？",
+      "local"
+    );
+
+  }
+
+  const observer =
+    window.MindspaceSpatialObserver;
+
+  if (
+    observer &&
+    typeof observer.getRecords === "function"
+  ) {
+
+    const visible = observer.getRecords()
+      .some(function (item) {
+
+        return (
+          String(item.id) ===
+            String(roleId) &&
+          item.visible
+        );
+
+      });
+
+    if (!visible) {
+
+      return reply(
+        "可以先讓我看看你想加上造型的作品嗎？",
+        "local"
+      );
+
+    }
+
+  }
+
+  emit(
+    "mindspace:companion-attachment-understood",
+    {
+      roleId: roleId,
+      command: clone(command),
+      provider: "OpenAI",
+      responseId: result.responseId,
+      requestId: result.requestId
+    }
+  );
+
+  return askPartPosition(
+    partName,
+    command.description || "basic",
+    {
+      fromAI: true,
+      imagePrompt: command.imagePrompt || ""
+    }
+  );
+
+}
       // 舊問題不再成為後續對話的必要條件。
       // 已經要求指尖定位的情境則保留，
       // 除非兒童提出其他明確創作需求。
@@ -1733,7 +1951,7 @@ window.MindspaceSpatialCompanion = {
 };
 
 console.info(
-  "[Mindspace Companion] V1.3.0 Ready"
+  "[Mindspace Companion] V1.4.0 Ready"
 );
 
 })();
