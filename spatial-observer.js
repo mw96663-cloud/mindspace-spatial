@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Observer V1.2.0
+ * Mindspace Spatial Observer V1.4.0
  *
  * 自主觀察式陪玩
  *
@@ -1914,19 +1914,17 @@ const vision = getVisionContext();
 
       silenceCount: state.silenceCount,
 
-   observationLimit: vision
+         vision: vision,
 
-  ? (
+      observationLimit: vision
+        ? (
+            vision.isRecent
+              ? "具有近期真實 OpenAI Vision 觀察，可以描述觀察到的積木顏色、形狀與結構，但不可假裝知道精準部位座標。"
+              : "具有先前真實 OpenAI Vision 觀察，僅可作為歷史記憶，不可假設現在畫面仍相同。"
+          )
+        : "目前只有追蹤資訊，不能確認實際造型或顏色。"
 
-      vision.isRecent
-
-        ? "具有近期真實 OpenAI Vision 觀察，可以描述觀察到的積木顏色、形狀與結構，但不可假裝知道精準部位座標。"
-
-        : "具有先前真實 OpenAI Vision 觀察，僅可作為歷史記憶，不可假設現在畫面仍相同。"
-
-    )
-
-  : "目前只有追蹤資訊，不能確認實際造型或顏色。"
+    };
 
     const result = await companion.guide(
 
@@ -2368,7 +2366,7 @@ function observe() {
     );
 
     console.info(
-      "[Mindspace Observer] V1.2 自主觀察已啟動"
+      "[Mindspace Observer] V1.4 自主觀察已啟動"
     );
 
     return true;
@@ -2476,17 +2474,16 @@ vision: {
 
       : "NO_OBSERVATION",
 
-  hasRecentObservation:
+          hasRecentObservation: Boolean(
+          getVisionContext() &&
+          getVisionContext().isRecent
+        )
 
-    Boolean(
+      }
 
-      getVisionContext() &&
+    };
 
-      getVisionContext().isRecent
-
-    )
-
-}
+  }
   /***********************************************
    * 生命週期
    ***********************************************/
@@ -2545,7 +2542,7 @@ window.MindspaceSpatialObserver = {
 
 console.info(
 
-  "[Mindspace Observer] V1.3.0 Ready"
+  "[Mindspace Observer] V1.4.0 Ready"
 
 );
 
