@@ -2416,7 +2416,7 @@ self.onmessage = function(event) {
 
   try {
 
-   if (message.type === "reset") {
+ if (message.type === "reset") {
 
   generation = message.generation;
 
@@ -2426,20 +2426,21 @@ self.onmessage = function(event) {
 
   previous = null;
 
-  pendingTracks = [];
   nextId = 1;
 
   pendingTracks = [];
 
   rejectedMerges = 0;
 
+  rejectedDuplicates = 0;
+
   replayFailures = 0;
 
-replayRecoveries = 0;
+  replayRecoveries = 0;
 
-missingSourceFrames = 0;
+  missingSourceFrames = 0;
 
-lastDetectionFrameAge = 0;
+  lastDetectionFrameAge = 0;
 
   return;
 
