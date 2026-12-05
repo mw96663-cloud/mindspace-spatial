@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.2.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -1809,9 +1809,15 @@
 
     cameraStarting = false;
 
-    Tracker.stop();
+       Tracker.stop();
 
     original.stopCamera();
+
+    if (window.MindspaceSpatialAttachment) {
+
+      window.MindspaceSpatialAttachment.hideAll();
+
+    }
 
     activeTracks = [];
 
@@ -1964,7 +1970,25 @@
 
       }
 
+      /***********************************************
+       * STEP 2.2｜虛擬造型附著與跟隨
+       ***********************************************/
 
+      if (window.MindspaceSpatialAttachment) {
+
+        window.MindspaceSpatialAttachment.draw(
+
+          ctx,
+
+          activeTracks,
+
+          W,
+
+          H
+
+        );
+
+      }
       // 降低介面文字更新頻率
 
       if (now - lastInfoUpdate > 250) {
@@ -2423,9 +2447,15 @@ if (cameraManager) {
    * 不登出、不刪除雲端素材
    ***********************************************/
 
-  function resetSpatialWorld() {
+    function resetSpatialWorld() {
 
     original.resetWorld();
+
+    if (window.MindspaceSpatialAttachment) {
+
+      window.MindspaceSpatialAttachment.reset();
+
+    }
 
     spatialParticles = [];
 
