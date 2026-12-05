@@ -664,7 +664,42 @@ function getVisionContext() {
  ***********************************************/
 
 async function observeVisionAutomatically() {
+/***********************************************
+ * STEP 2.3.4
+ *
+ * 兒童主動創作優先於自主視覺觀察。
+ * 等待生成完成後，自動恢復原本的觀察。
+ ***********************************************/
 
+const attachmentAI =
+
+  window.MindspaceSpatialAttachmentAI;
+
+if (
+
+  attachmentAI &&
+
+  typeof attachmentAI.getStatus === "function"
+
+) {
+
+  const attachmentStatus =
+
+    attachmentAI.getStatus();
+
+  if (
+
+    attachmentStatus.running ||
+
+    attachmentStatus.queueLength > 0
+
+  ) {
+
+    return;
+
+  }
+
+}
   const ai = getAI();
 
   const voice = getVoice();
