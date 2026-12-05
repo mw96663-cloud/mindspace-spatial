@@ -14,12 +14,12 @@
 
    const CONFIG = {
 
-  VERSION: "3.4.0",
+  VERSION: "3.5.0",
 
   MODEL_VERSION: 3,
 
   WORKER_URL:
-    "./spatial-tracking-worker.js?v=3.4.0",
+    "./spatial-tracking-worker.js?v=3.5.0",
 
   // AI 自適應掃描
   AI_INTERVAL: 1200,
@@ -567,11 +567,58 @@ if (data.diagnostics) {
         });
 
       }
+const previousReidentificationCount =
 
-      track.targetX = item.x;
+  track.reidentificationCount || 0;
 
-      track.targetY = item.y;
+const currentReidentificationCount =
 
+  item.reidentificationCount || 0;
+
+const identityRecovered =
+
+  currentReidentificationCount >
+
+  previousReidentificationCount;
+
+track.hasAppearance =
+
+  Boolean(item.hasAppearance);
+
+track.reidentificationCount =
+
+  currentReidentificationCount;
+
+track.identitySimilarity =
+
+  item.identitySimilarity || 0;
+
+track.reidentifiedAt =
+
+  item.reidentifiedAt || 0;
+
+track.targetX = item.x;
+
+track.targetY = item.y;
+
+// 同一件作品重新辨識成功後，
+// 不讓光圈從舊位置慢慢滑過整張桌面。
+
+if (identityRecovered) {
+
+  track.x = item.x;
+
+  track.y = item.y;
+
+  track.width = item.width;
+
+  track.height = item.height;
+
+  track.speed = 0;
+
+  track.alpha = 1;
+
+}
       track.targetWidth = item.width;
 
       track.targetHeight = item.height;
@@ -1937,7 +1984,23 @@ retryNotBefore = 0;
 
       state: track.state,
 
-      bornAt: track.bornAt
+     bornAt: track.bornAt,
+
+hasAppearance:
+
+  Boolean(track.hasAppearance),
+
+reidentificationCount:
+
+  track.reidentificationCount || 0,
+
+identitySimilarity:
+
+  track.identitySimilarity || 0,
+
+reidentifiedAt:
+
+  track.reidentifiedAt || 0
 
     }));
 
@@ -2215,7 +2278,7 @@ latency,
 
   console.log(
 
-    "Mindspace Spatial Tracker V3.4 Ready"
+    "Mindspace Spatial Tracker V3.5.0 Ready"
 
   );
 
