@@ -1,6 +1,6 @@
 
 /*************************************************
- * Mindspace Spatial Tracking Worker V3.0
+ * Mindspace Spatial Tracking Worker V3.5.0
  *
  * Sparse Feature Motion Tracking
  *
@@ -56,8 +56,23 @@ HOLD_TIME: 10000,
 
   RECOVERY_TIME: 10000,
 
-  FEATURE_PROTECTION_RADIUS: 1.5
+FEATURE_PROTECTION_RADIUS: 1.5,
 
+// V3.5｜Appearance Re-identification
+
+APPEARANCE_GRID: 24,
+
+APPEARANCE_MIN_SAMPLES: 30,
+
+REID_MIN_CONFIDENCE: 0.55,
+
+REID_MIN_SIMILARITY: 0.84,
+
+REID_MATCH_MARGIN: 0.10,
+
+REID_MAX_AREA_RATIO: 1.85,
+
+REID_MAX_AGE: 10000
 };
 
 
@@ -223,6 +238,8 @@ function makeFrame(message) {
     width: message.width,
 
     height: message.height,
+
+    rgba,
 
     levels: [base, half, quarter]
 
@@ -883,7 +900,322 @@ function saveHistory(frame) {
 /*************************************************
  * 11｜AI 確認後建立追蹤候選
  *************************************************/
+/*************************************************
+ * V3.5｜作品外觀特徵
+ *************************************************/
 
+function normalizeHistogram(histogram) {
+
+  const total = histogram.reduce(
+
+    (sum, value) => sum + value,
+
+    0
+
+  );
+
+  if (total <= 0) return histogram;
+
+  return histogram.map(value => value / total);
+
+}
+
+
+function histogramSimilarity(a, b) {
+
+  if (
+
+    !a ||
+
+    !b ||
+
+    a.length !== b.length
+
+  ) return 0;
+
+  let similarity = 0;
+
+  for (let i = 0; i < a.length; i++) {
+
+    similarity += Math.min(a[i], b[i]);
+
+  }
+
+  return clamp(similarity, 0, 1);
+
+}
+
+
+function extractAppearance(frame, box) {
+
+  if (!frame || !frame.rgba) return null;
+
+  const rgba = frame.rgba;
+
+  const gray = frame.levels[0].data;
+
+  const w = frame.width;
+
+  const h = frame.height;
+
+  const colors = new Array(64).fill(0);
+
+  const texture = new Array(8).fill(0);
+
+  const saturation = new Array(8).fill(0);
+
+  const grid = CONFIG.APPEARANCE_GRID;
+
+  const left = box.x - box.width * 0.45;
+
+  const top = box.y - box.height * 0.45;
+
+  const sampleWidth = box.width * 0.90;
+
+  const sampleHeight = box.height * 0.90;
+
+  let sampleCount = 0;
+
+  let colorCount = 0;
+
+  let textureCount = 0;
+
+  for (let gy = 0; gy < grid; gy++) {
+
+    for (let gx = 0; gx < grid; gx++) {
+
+      const x = Math.round(
+
+        left +
+
+        (gx + 0.5) / grid * sampleWidth
+
+      );
+
+      const y = Math.round(
+
+        top +
+
+        (gy + 0.5) / grid * sampleHeight
+
+      );
+
+      if (
+
+        x < 2 ||
+
+        y < 2 ||
+
+        x >= w - 2 ||
+
+        y >= h - 2
+
+      ) continue;
+
+      const pixel = y * w + x;
+
+      const index = pixel * 4;
+
+      const r = rgba[index];
+
+      const g = rgba[index + 1];
+
+      const b = rgba[index + 2];
+
+      const maximum = Math.max(r, g, b);
+
+      const minimum = Math.min(r, g, b);
+
+      const sat = maximum > 0
+
+        ? (maximum - minimum) / maximum
+
+        : 0;
+
+      const gradientX = Math.abs(
+
+        gray[pixel + 1] -
+
+        gray[pixel - 1]
+
+      );
+
+      const gradientY = Math.abs(
+
+        gray[pixel + w] -
+
+        gray[pixel - w]
+
+      );
+
+      const gradient = Math.hypot(
+
+        gradientX,
+
+        gradientY
+
+      );
+
+      // 降低平坦、低彩度桌面背景的影響。
+
+      const weight =
+
+        0.15 +
+
+        sat * 1.5 +
+
+        Math.min(gradient / 80, 1);
+
+      const rb = Math.min(
+
+        3,
+
+        Math.floor(r / 64)
+
+      );
+
+      const gb = Math.min(
+
+        3,
+
+        Math.floor(g / 64)
+
+      );
+
+      const bb = Math.min(
+
+        3,
+
+        Math.floor(b / 64)
+
+      );
+
+      const colorIndex =
+
+        rb * 16 + gb * 4 + bb;
+
+      colors[colorIndex] += weight;
+
+      colorCount += weight;
+
+      const saturationIndex = Math.min(
+
+        7,
+
+        Math.floor(sat * 8)
+
+      );
+
+      saturation[saturationIndex] += weight;
+
+      const textureIndex = Math.min(
+
+        7,
+
+        Math.floor(gradient / 24)
+
+      );
+
+      texture[textureIndex] += weight;
+
+      textureCount += weight;
+
+      sampleCount++;
+
+    }
+
+  }
+
+  if (
+
+    sampleCount < CONFIG.APPEARANCE_MIN_SAMPLES ||
+
+    colorCount <= 0 ||
+
+    textureCount <= 0
+
+  ) {
+
+    return null;
+
+  }
+
+  // 使用不受寬高互換影響的比例。
+
+  const aspect =
+
+    Math.min(box.width, box.height) /
+
+    Math.max(1, box.width, box.height);
+
+  return {
+
+    colors: normalizeHistogram(colors),
+
+    texture: normalizeHistogram(texture),
+
+    saturation: normalizeHistogram(saturation),
+
+    aspect,
+
+    sampleCount
+
+  };
+
+}
+
+
+function compareAppearance(a, b) {
+
+  if (!a || !b) return 0;
+
+  const colorScore = histogramSimilarity(
+
+    a.colors,
+
+    b.colors
+
+  );
+
+  const textureScore = histogramSimilarity(
+
+    a.texture,
+
+    b.texture
+
+  );
+
+  const saturationScore = histogramSimilarity(
+
+    a.saturation,
+
+    b.saturation
+
+  );
+
+  const aspectScore = clamp(
+
+    1 - Math.abs(a.aspect - b.aspect),
+
+    0,
+
+    1
+
+  );
+
+  return (
+
+    colorScore * 0.60 +
+
+    textureScore * 0.15 +
+
+    saturationScore * 0.15 +
+
+    aspectScore * 0.10
+
+  );
+
+}
 function createCandidate(detection, frame) {
 
   const track = {
@@ -918,10 +1250,25 @@ function createCandidate(detection, frame) {
 
   };
 
-  track.points = findFeatures(frame, track);
+ track.points = findFeatures(frame, track);
 
-  return track;
+track.appearance = extractAppearance(
 
+  frame,
+
+  track
+
+);
+
+track.appearanceUpdatedAt = frame.time;
+
+track.reidentifiedAt = 0;
+
+track.reidentificationCount = 0;
+
+track.identitySimilarity = 0;
+
+return track;
 }
 
 
@@ -1916,7 +2263,275 @@ function confirmNewCandidates(candidates, now) {
 /*************************************************
  * 14｜AI 校正 V3.2
  *************************************************/
+/*************************************************
+ * V3.5｜遺失作品身分重新配對
+ *************************************************/
 
+function recoverLostIdentities(
+
+  candidates,
+
+  usedTracks,
+
+  usedCandidates,
+
+  now
+
+) {
+
+  const proposals = [];
+
+  for (const track of tracks) {
+
+    if (usedTracks.has(track.id)) continue;
+
+    // 不搶走仍然正常追蹤的作品。
+
+    if (track.state !== "occluded") continue;
+
+    if (!track.appearance) continue;
+
+    if (
+
+      now - track.lastSeen >
+
+      CONFIG.REID_MAX_AGE
+
+    ) continue;
+
+    candidates.forEach((candidate, index) => {
+
+      if (usedCandidates.has(index)) return;
+
+      if (!candidate.appearance) return;
+
+      if (
+
+        candidate.confidence <
+
+        CONFIG.REID_MIN_CONFIDENCE
+
+      ) return;
+
+      const areaRatio =
+
+        Math.max(
+
+          boxArea(track),
+
+          boxArea(candidate)
+
+        ) /
+
+        Math.min(
+
+          boxArea(track),
+
+          boxArea(candidate)
+
+        );
+
+      if (
+
+        areaRatio >
+
+        CONFIG.REID_MAX_AREA_RATIO
+
+      ) return;
+
+      // 新位置不能已經被其他可見作品佔據。
+
+      const occupied = tracks.some(other =>
+
+        other.id !== track.id &&
+
+        other.state === "detected" &&
+
+        boxIoU(other, candidate) > 0.45
+
+      );
+
+      if (occupied) return;
+
+      const similarity = compareAppearance(
+
+        track.appearance,
+
+        candidate.appearance
+
+      );
+
+      proposals.push({
+
+        track,
+
+        candidate,
+
+        index,
+
+        similarity
+
+      });
+
+    });
+
+  }
+
+  proposals.sort(
+
+    (a, b) => b.similarity - a.similarity
+
+  );
+
+  const accepted = [];
+
+  for (const proposal of proposals) {
+
+    if (
+
+      proposal.similarity <
+
+      CONFIG.REID_MIN_SIMILARITY
+
+    ) continue;
+
+    if (
+
+      usedTracks.has(proposal.track.id) ||
+
+      usedCandidates.has(proposal.index)
+
+    ) continue;
+
+    // 同一件舊作品是否有其他相似候選？
+
+    const competingCandidate = proposals.find(other =>
+
+      other !== proposal &&
+
+      other.track.id === proposal.track.id &&
+
+      other.index !== proposal.index
+
+    );
+
+    // 同一件新作品是否與其他舊作品相似？
+
+    const competingTrack = proposals.find(other =>
+
+      other !== proposal &&
+
+      other.index === proposal.index &&
+
+      other.track.id !== proposal.track.id
+
+    );
+
+    if (
+
+      competingCandidate &&
+
+      proposal.similarity -
+
+        competingCandidate.similarity <
+
+        CONFIG.REID_MATCH_MARGIN
+
+    ) continue;
+
+    if (
+
+      competingTrack &&
+
+      proposal.similarity -
+
+        competingTrack.similarity <
+
+        CONFIG.REID_MATCH_MARGIN
+
+    ) continue;
+
+    const track = proposal.track;
+
+    const candidate = proposal.candidate;
+
+    const points = protectFeatureOwnership(
+
+      candidate,
+
+      track.id
+
+    );
+
+    if (
+
+      points.length < CONFIG.MIN_POINTS
+
+    ) continue;
+
+    const size = safeSizeUpdate(
+
+      track,
+
+      candidate
+
+    );
+
+    // 保留原本的 ID 與 bornAt。
+
+    track.x = candidate.x;
+
+    track.y = candidate.y;
+
+    track.width = size.width;
+
+    track.height = size.height;
+
+    track.points = points;
+
+    track.vx = candidate.vx || 0;
+
+    track.vy = candidate.vy || 0;
+
+    track.confidence = candidate.confidence;
+
+    track.localConfidence =
+
+      points.length / CONFIG.MAX_POINTS;
+
+    track.lastAISeen = candidate.lastAISeen;
+
+    track.lastSeen = now;
+
+    track.state = "detected";
+
+    track.reidentifiedAt = now;
+
+    track.reidentificationCount =
+
+      (track.reidentificationCount || 0) + 1;
+
+    track.identitySimilarity =
+
+      proposal.similarity;
+
+    usedTracks.add(track.id);
+
+    usedCandidates.add(proposal.index);
+
+    accepted.push({
+
+      id: track.id,
+
+      similarity: proposal.similarity
+
+    });
+
+  }
+
+  return accepted;
+
+}
 function applyDetections(message) {
 
   const sourceFrame = history.find(frame =>
@@ -2078,7 +2693,33 @@ for (const detection of message.detections) {
         areaRatio > CONFIG.MAX_AREA_GROWTH
 
       ) return;
+// 遮擋作品不能只依賴位置距離配對。
 
+if (
+
+  track.state === "occluded" &&
+
+  track.appearance &&
+
+  candidate.appearance
+
+) {
+
+  const similarity = compareAppearance(
+
+    track.appearance,
+
+    candidate.appearance
+
+  );
+
+  if (
+
+    similarity < CONFIG.REID_MIN_SIMILARITY
+
+  ) return;
+
+}
       const baseCost = matchCost(
 
         track,
@@ -2101,11 +2742,31 @@ for (const detection of message.detections) {
 
       );
 
-      const cost =
+     const appearancePenalty =
 
-        baseCost +
+  track.appearance && candidate.appearance
 
-        (1 - overlap) * 0.15;
+    ? (
+
+        1 - compareAppearance(
+
+          track.appearance,
+
+          candidate.appearance
+
+        )
+
+      ) * 0.35
+
+    : 0;
+
+const cost =
+
+  baseCost +
+
+  (1 - overlap) * 0.15 +
+
+  appearancePenalty;
 
       pairs.push({
 
@@ -2199,9 +2860,61 @@ for (const detection of message.detections) {
 
     track.lastSeen = now;
 
-    track.state = "detected";
+ track.state = "detected";
 
-    if (recovering) {
+// 僅在正常追蹤且外觀可信時更新記憶。
+
+if (
+
+  !recovering &&
+
+  candidate.appearance &&
+
+  candidate.confidence >= 0.65 &&
+
+  protectedPoints.length >= 6
+
+) {
+
+  const similarity = track.appearance
+
+    ? compareAppearance(
+
+        track.appearance,
+
+        candidate.appearance
+
+      )
+
+    : 1;
+
+  if (similarity >= 0.85) {
+
+    track.appearance = candidate.appearance;
+
+    track.appearanceUpdatedAt = now;
+
+  }
+
+}
+
+if (recovering) {
+
+  track.reidentifiedAt = now;
+
+  track.reidentificationCount =
+
+    (track.reidentificationCount || 0) + 1;
+
+  track.identitySimilarity =
+
+    compareAppearance(
+
+      track.appearance,
+
+      candidate.appearance
+
+    );
 
       track.vx = candidate.vx || 0;
 
@@ -2214,7 +2927,19 @@ for (const detection of message.detections) {
     usedCandidates.add(pair.index);
 
   }
+// V3.5｜跨距離恢復原本作品身分。
 
+recoverLostIdentities(
+
+  candidates,
+
+  usedTracks,
+
+  usedCandidates,
+
+  now
+
+);
   // G｜處理尚未配對的新作品
 
   const unmatched = candidates.filter(
@@ -2397,7 +3122,21 @@ tracks: tracks.map(track => ({
 
       lastAISeen: track.lastAISeen,
 
-      bornAt: track.bornAt
+     bornAt: track.bornAt,
+
+hasAppearance: Boolean(track.appearance),
+
+reidentifiedAt:
+
+  track.reidentifiedAt || 0,
+
+reidentificationCount:
+
+  track.reidentificationCount || 0,
+
+identitySimilarity:
+
+  track.identitySimilarity || 0
 
     }))
 
