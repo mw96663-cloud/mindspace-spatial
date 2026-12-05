@@ -1,21 +1,20 @@
-
 /*************************************************
- * Mindspace Spatial Attachment V1.0.0
+ * Mindspace Spatial Attachment V2.0.0
  *
- * STEP 2.2
+ * STEP 2.3.1
  *
- * 01 接收真實語音定位事件
- * 02 作品身分與攝影機來源驗證
- * 03 U、V 相對座標附著
- * 04 跟隨實體積木移動
- * 05 跟隨實體積木縮放
- * 06 遮擋時暫時隱藏
- * 07 多作品獨立造型管理
- * 08 測試造型渲染
- * 09 預留真實 AI 圖片接口
+ * 01 自由造型附著
+ * 02 保留兒童指定的 U、V 座標
+ * 03 AI 圖片連接點
+ * 04 AI 尺寸與角度參數
+ * 05 表面與後方圖層
+ * 06 原始作品保護
+ * 07 即時移動與縮放
+ * 08 多作品獨立管理
+ * 09 真實 AI 生成來源驗證
+ * 10 生成狀態與錯誤管理
  *
- * 不修改 Tracker、Anchor、Companion
- * 本階段不呼叫圖片生成 API
+ * 不修改 Tracker、Hand、Anchor
  *************************************************/
 
 (function () {
@@ -26,7 +25,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "2.0.0",
 
     MIN_CONFIDENCE: 0.45,
 
@@ -38,9 +37,15 @@
 
     DEFAULT_SCALE: 0.85,
 
+    MIN_SCALE: 0.1,
+
+    MAX_SCALE: 3,
+
     MIN_SIZE: 12,
 
-    MAX_SIZE_RATIO: 0.6
+    MAX_SIZE_RATIO: 0.9,
+
+    IMAGE_TIMEOUT: 15000
 
   };
 
@@ -65,6 +70,10 @@
     visibleCount: 0,
 
     hiddenCount: 0,
+
+    generatedCount: 0,
+
+    failedCount: 0,
 
     lastAttachmentId: null,
 
@@ -135,9 +144,23 @@
 
     return Boolean(
 
-      ai && ai.isAuthorized()
+      ai &&
+
+      typeof ai.isAuthorized === "function" &&
+
+      ai.isAuthorized()
 
     );
+
+  }
+
+  function finite(value, fallback) {
+
+    return Number.isFinite(value)
+
+      ? value
+
+      : fallback;
 
   }
 
@@ -257,7 +280,7 @@
 
 
   /***********************************************
-   * 04｜確認作品身分
+   * 04｜作品身分驗證
    ***********************************************/
 
   function sameIdentity(track, anchor) {
@@ -308,7 +331,7 @@
 
 
   /***********************************************
-   * 05｜驗證定位資料
+   * 05｜定位資料驗證
    ***********************************************/
 
   function validAnchor(anchor) {
@@ -361,7 +384,137 @@
 
 
   /***********************************************
-   * 06｜接收 Companion 造型需求
+   * 06｜通用附著參數
+   *
+   * 不依照翅膀、眼睛、尾巴等名稱分類。
+   *
+   * pivotU、pivotV：
+   * 圖片本身的連接點。
+   *
+   * scale：
+   * 圖片最長邊相對作品最長邊的比例。
+   *
+   * rotation：
+   * 旋轉角度，單位為弧度。
+   *
+   * layer：
+   * FRONT：表面附著
+   * BEHIND：作品後方延伸
+   ***********************************************/
+
+  function defaultPlacement() {
+
+    return {
+
+      pivotU: 0.5,
+
+      pivotV: 0.5,
+
+      scale: CONFIG.DEFAULT_SCALE,
+
+      rotation: 0,
+
+      layer: "BEHIND",
+
+      opacity: 1,
+
+      protectBody: true,
+
+      source: "DEFAULT"
+
+    };
+
+  }
+
+  function normalizePlacement(input) {
+
+    const data = input || {};
+
+    const layer = String(
+
+      data.layer || "BEHIND"
+
+    ).toUpperCase();
+
+    return {
+
+      pivotU: clamp(
+
+        finite(data.pivotU, 0.5),
+
+        0,
+
+        1
+
+      ),
+
+      pivotV: clamp(
+
+        finite(data.pivotV, 0.5),
+
+        0,
+
+        1
+
+      ),
+
+      scale: clamp(
+
+        finite(
+
+          data.scale,
+
+          CONFIG.DEFAULT_SCALE
+
+        ),
+
+        CONFIG.MIN_SCALE,
+
+        CONFIG.MAX_SCALE
+
+      ),
+
+      rotation: clamp(
+
+        finite(data.rotation, 0),
+
+        -Math.PI * 2,
+
+        Math.PI * 2
+
+      ),
+
+      layer: layer === "FRONT"
+
+        ? "FRONT"
+
+        : "BEHIND",
+
+      opacity: clamp(
+
+        finite(data.opacity, 1),
+
+        0.1,
+
+        1
+
+      ),
+
+      protectBody: layer !== "FRONT",
+
+      source: String(
+
+        data.source || "MANUAL"
+
+      )
+
+    };
+
+  }
+
+
+  /***********************************************
+   * 07｜接收兒童造型需求
    ***********************************************/
 
   function onAttachmentRequest(event) {
@@ -502,9 +655,17 @@
 
         roleId: String(detail.roleId),
 
-        part: String(attachment.part || "造型"),
+        part: String(
 
-        style: String(attachment.style || ""),
+          attachment.part || "自由造型"
+
+        ),
+
+        style: String(
+
+          attachment.style || ""
+
+        ),
 
         imagePrompt: String(
 
@@ -516,9 +677,7 @@
 
         stream: stream,
 
-        scale: CONFIG.DEFAULT_SCALE,
-
-        rotation: 0,
+        placement: defaultPlacement(),
 
         image: null,
 
@@ -526,11 +685,19 @@
 
         imageLoading: false,
 
-        status: "preview-ready",
+        imageRevision: 0,
+
+        generationRevision: 0,
+
+        provenance: null,
+
+        status: "waiting-ai",
 
         visible: false,
 
         lastPosition: null,
+
+        error: "",
 
         createdAt: Date.now()
 
@@ -548,7 +715,7 @@
 
       console.info(
 
-        "[Mindspace Attachment] 測試造型已建立",
+        "[Mindspace Attachment] 等待 AI 造型生成",
 
         serialize(item)
 
@@ -557,6 +724,16 @@
       emit(
 
         "mindspace:attachment-created",
+
+        serialize(item)
+
+      );
+
+      // 下一階段 AI 生成模組會監聽此事件。
+
+      emit(
+
+        "mindspace:attachment-generation-request",
 
         serialize(item)
 
@@ -574,10 +751,10 @@
 
 
   /***********************************************
-   * 07｜計算造型附著位置
+   * 08｜取得作品即時位置
    *
-   * track 為世界畫面的像素座標。
-   * u、v 為積木邊界內的相對位置。
+   * 保留兒童原本指定的 U、V。
+   * 不擅自將位置移動到頭部或兩側。
    ***********************************************/
 
   function calculatePosition(item, track, W, H) {
@@ -586,19 +763,25 @@
 
     const top = track.y - track.height / 2;
 
-    const x = left +
+    const x =
 
-      item.anchor.u * track.width;
+      left + item.anchor.u * track.width;
 
-    const y = top +
+    const y =
 
-      item.anchor.v * track.height;
+      top + item.anchor.v * track.height;
+
+    const placement = item.placement;
 
     const size = clamp(
 
-      Math.max(track.width, track.height) *
+      Math.max(
 
-        item.scale,
+        track.width,
+
+        track.height
+
+      ) * placement.scale,
 
       CONFIG.MIN_SIZE,
 
@@ -612,6 +795,38 @@
 
     );
 
+    let width = size;
+
+    let height = size;
+
+    if (
+
+      item.image &&
+
+      item.image.naturalWidth > 0 &&
+
+      item.image.naturalHeight > 0
+
+    ) {
+
+      const aspect =
+
+        item.image.naturalWidth /
+
+        item.image.naturalHeight;
+
+      if (aspect >= 1) {
+
+        height = width / aspect;
+
+      } else {
+
+        width = height * aspect;
+
+      }
+
+    }
+
     return {
 
       x: x,
@@ -620,11 +835,37 @@
 
       size: size,
 
+      width: width,
+
+      height: height,
+
+      imageX: -width * placement.pivotU,
+
+      imageY: -height * placement.pivotV,
+
+      rotation: placement.rotation,
+
+      opacity: placement.opacity,
+
+      layer: placement.layer,
+
+      protectBody: placement.protectBody,
+
       trackWidth: track.width,
 
       trackHeight: track.height,
 
-      rotation: item.rotation
+      bounds: {
+
+        left: left,
+
+        top: top,
+
+        width: track.width,
+
+        height: track.height
+
+      }
 
     };
 
@@ -632,173 +873,91 @@
 
 
   /***********************************************
-   * 08｜測試用積木圖形
+   * 09｜保護實體作品
    *
-   * 此處是 Canvas 測試圖形，
-   * 不是 OpenAI 生成圖片。
+   * 暫時使用追蹤矩形。
+   * 未來可升級為精準影像分割遮罩。
    ***********************************************/
 
-  function drawBrick(ctx, x, y, size, color, angle) {
+  function applyBodyProtection(ctx, position) {
 
-    ctx.save();
+    if (!position.protectBody) {
 
-    ctx.translate(x, y);
-
-    ctx.rotate(angle || 0);
-
-    ctx.scale(size, size);
-
-    ctx.beginPath();
-
-    ctx.moveTo(-0.5, -0.5);
-
-    ctx.lineTo(-0.18, -0.5);
-
-    ctx.lineTo(-0.18, -0.15);
-
-    ctx.lineTo(0.18, -0.15);
-
-    ctx.lineTo(0.18, -0.5);
-
-    ctx.lineTo(0.5, -0.5);
-
-    ctx.lineTo(0.5, 0.5);
-
-    ctx.lineTo(0.18, 0.5);
-
-    ctx.lineTo(0.18, 0.15);
-
-    ctx.lineTo(-0.18, 0.15);
-
-    ctx.lineTo(-0.18, 0.5);
-
-    ctx.lineTo(-0.5, 0.5);
-
-    ctx.closePath();
-
-    ctx.fillStyle = color;
-
-    ctx.fill();
-
-    ctx.strokeStyle = "rgba(255,255,255,0.65)";
-
-    ctx.lineWidth = 0.035;
-
-    ctx.stroke();
-
-    ctx.restore();
-
-  }
-
-
-  /***********************************************
-   * 09｜測試翅膀
-   ***********************************************/
-
-  function drawWings(ctx, size) {
-
-    const unit = size * 0.19;
-
-    const colors = [
-
-      "#82D8F2",
-
-      "#A8E8FF",
-
-      "#D7F5FF",
-
-      "#6EB8EA"
-
-    ];
-
-    for (const side of [-1, 1]) {
-
-      for (let row = 0; row < 3; row++) {
-
-        const count = 4 - row;
-
-        for (let col = 0; col < count; col++) {
-
-          drawBrick(
-
-            ctx,
-
-            side * (
-
-              size * 0.10 +
-
-              col * unit * 0.75
-
-            ),
-
-            -size * 0.10 -
-
-              col * unit * 0.38 +
-
-              row * unit * 0.75,
-
-            unit,
-
-            colors[(row + col) % colors.length],
-
-            side * -0.35
-
-          );
-
-        }
-
-      }
+      return;
 
     }
 
+    const bounds = position.bounds;
+
+    ctx.beginPath();
+
+    ctx.rect(
+
+      0,
+
+      0,
+
+      ctx.canvas.width,
+
+      ctx.canvas.height
+
+    );
+
+    ctx.rect(
+
+      bounds.left,
+
+      bounds.top,
+
+      bounds.width,
+
+      bounds.height
+
+    );
+
+    ctx.clip("evenodd");
+
   }
 
 
   /***********************************************
-   * 10｜測試眼睛
+   * 10｜等待與生成狀態
+   *
+   * 只顯示定位點及文字。
+   * 不使用假 AI 圖片。
    ***********************************************/
 
-  function drawEyes(ctx, size) {
+  function drawWaiting(ctx, item, position) {
 
-    const radius = size * 0.17;
+    ctx.save();
 
-    for (const side of [-1, 1]) {
+    try {
 
-      const x = side * radius * 1.25;
+      const time = performance.now() * 0.004;
 
-      ctx.beginPath();
+      const radius =
 
-      ctx.arc(
+        5 + Math.sin(time) * 1.5;
 
-        x, 0, radius, 0, Math.PI * 2
+      ctx.strokeStyle =
 
-      );
+        item.status === "failed"
 
-      ctx.fillStyle = "#F9FCFF";
+          ? "#FF8A8A"
 
-      ctx.fill();
+          : "#A8E8FF";
 
-      ctx.beginPath();
-
-      ctx.arc(
-
-        x, 0, radius * 0.52, 0, Math.PI * 2
-
-      );
-
-      ctx.fillStyle = "#26394C";
-
-      ctx.fill();
+      ctx.lineWidth = 2;
 
       ctx.beginPath();
 
       ctx.arc(
 
-        x - radius * 0.15,
+        position.x,
 
-        -radius * 0.15,
+        position.y,
 
-        radius * 0.18,
+        radius,
 
         0,
 
@@ -806,272 +965,53 @@
 
       );
 
+      ctx.stroke();
+
+      let message = "等待 AI 創造";
+
+      if (item.status === "analyzing") {
+
+        message = "正在理解你的想像";
+
+      }
+
+      if (item.status === "generating") {
+
+        message = "正在創造你的造型";
+
+      }
+
+      if (item.status === "failed") {
+
+        message = "造型生成未完成";
+
+      }
+
+      ctx.font = "12px Arial";
+
+      ctx.textAlign = "center";
+
       ctx.fillStyle = "#FFFFFF";
 
-      ctx.fill();
+      ctx.shadowColor = "#000000";
 
-    }
+      ctx.shadowBlur = 4;
 
-  }
+      ctx.fillText(
 
+        message,
 
-  /***********************************************
-   * 11｜測試尾巴
-   ***********************************************/
+        position.x,
 
-  function drawTail(ctx, size) {
+        Math.max(
 
-    const unit = size * 0.20;
+          16,
 
-    for (let i = 0; i < 6; i++) {
+          position.bounds.top - 12
 
-      drawBrick(
-
-        ctx,
-
-        i * unit * 0.7,
-
-        Math.sin(i * 0.6) * unit,
-
-        unit * (1 - i * 0.07),
-
-        i % 2 === 0
-
-          ? "#E6B6FF"
-
-          : "#AC8BEA",
-
-        i * 0.12
+        )
 
       );
-
-    }
-
-  }
-
-
-  /***********************************************
-   * 12｜測試觸角
-   ***********************************************/
-
-  function drawAntenna(ctx, size) {
-
-    const unit = size * 0.14;
-
-    for (const side of [-1, 1]) {
-
-      for (let i = 0; i < 4; i++) {
-
-        drawBrick(
-
-          ctx,
-
-          side * (
-
-            unit * 0.4 +
-
-            i * unit * 0.35
-
-          ),
-
-          -i * unit * 0.8,
-
-          unit,
-
-          i === 3
-
-            ? "#FFE28A"
-
-            : "#A6E3B4",
-
-          side * 0.25
-
-        );
-
-      }
-
-    }
-
-  }
-
-
-  /***********************************************
-   * 13｜其他造型的通用測試圖形
-   ***********************************************/
-
-  function drawGeneric(ctx, size) {
-
-    const unit = size * 0.23;
-
-    drawBrick(
-
-      ctx, 0, 0, unit, "#FFD68A", 0
-
-    );
-
-    drawBrick(
-
-      ctx,
-
-      -unit * 0.75,
-
-      -unit * 0.75,
-
-      unit,
-
-      "#F7A8BD",
-
-      0.2
-
-    );
-
-    drawBrick(
-
-      ctx,
-
-      unit * 0.75,
-
-      -unit * 0.75,
-
-      unit,
-
-      "#A7D9FF",
-
-      -0.2
-
-    );
-
-  }
-
-
-  /***********************************************
-   * 14｜選擇測試圖形
-   ***********************************************/
-
-  function drawPreview(ctx, item, size) {
-
-    const part = item.part.toLowerCase();
-
-    if (/翅膀|翼|wing/.test(part)) {
-
-      drawWings(ctx, size);
-
-    } else if (/眼睛|眼球|eye/.test(part)) {
-
-      drawEyes(ctx, size);
-
-    } else if (/尾巴|tail/.test(part)) {
-
-      drawTail(ctx, size);
-
-    } else if (/觸角|天線|antenna/.test(part)) {
-
-      drawAntenna(ctx, size);
-
-    } else {
-
-      drawGeneric(ctx, size);
-
-    }
-
-    // 清楚標示為測試圖形。
-
-    ctx.font = "11px Arial";
-
-    ctx.textAlign = "center";
-
-    ctx.fillStyle = "#FFFFFF";
-
-    ctx.shadowColor = "#000000";
-
-    ctx.shadowBlur = 4;
-
-    ctx.fillText(
-
-      "PREVIEW",
-
-      0,
-
-      size * 0.65 + 14
-
-    );
-
-  }
-
-
-  /***********************************************
-   * 15｜繪製單一附著造型
-   ***********************************************/
-
-  function drawAttachment(ctx, item, position, track) {
-
-    ctx.save();
-
-    try {
-
-      ctx.translate(position.x, position.y);
-
-      ctx.rotate(position.rotation);
-
-      ctx.globalAlpha = clamp(track.alpha, 0, 1);
-
-      if (
-
-        item.image &&
-
-        item.image.complete &&
-
-        item.image.naturalWidth > 0
-
-      ) {
-
-        const aspect =
-
-          item.image.naturalWidth /
-
-          item.image.naturalHeight;
-
-        let width = position.size;
-
-        let height = position.size;
-
-        if (aspect >= 1) {
-
-          height = width / aspect;
-
-        } else {
-
-          width = height * aspect;
-
-        }
-
-        ctx.drawImage(
-
-          item.image,
-
-          -width / 2,
-
-          -height / 2,
-
-          width,
-
-          height
-
-        );
-
-      } else {
-
-        drawPreview(
-
-          ctx,
-
-          item,
-
-          position.size
-
-        );
-
-      }
 
     } finally {
 
@@ -1083,7 +1023,110 @@
 
 
   /***********************************************
-   * 16｜每一幀更新附著位置
+   * 11｜繪製真實生成圖片
+   ***********************************************/
+
+  function drawAttachment(
+
+    ctx,
+
+    item,
+
+    position,
+
+    track
+
+  ) {
+
+    if (
+
+      !item.image ||
+
+      !item.image.complete ||
+
+      item.image.naturalWidth <= 0
+
+    ) {
+
+      drawWaiting(
+
+        ctx,
+
+        item,
+
+        position
+
+      );
+
+      return;
+
+    }
+
+    ctx.save();
+
+    try {
+
+      applyBodyProtection(
+
+        ctx,
+
+        position
+
+      );
+
+      ctx.translate(
+
+        position.x,
+
+        position.y
+
+      );
+
+      ctx.rotate(
+
+        position.rotation
+
+      );
+
+      ctx.globalAlpha = clamp(
+
+        track.alpha * position.opacity,
+
+        0,
+
+        1
+
+      );
+
+      ctx.imageSmoothingEnabled = true;
+
+      ctx.imageSmoothingQuality = "high";
+
+      ctx.drawImage(
+
+        item.image,
+
+        position.imageX,
+
+        position.imageY,
+
+        position.width,
+
+        position.height
+
+      );
+
+    } finally {
+
+      ctx.restore();
+
+    }
+
+  }
+
+
+  /***********************************************
+   * 12｜每一幀即時跟隨
    ***********************************************/
 
   function draw(ctx, pixelTracks, W, H) {
@@ -1134,7 +1177,25 @@
 
       anchorModule.getStatus().cameraSession;
 
-    for (const item of attachments.values()) {
+    const ordered = Array.from(
+
+      attachments.values()
+
+    ).sort(function (a, b) {
+
+      const aLayer =
+
+        a.placement.layer === "BEHIND" ? 0 : 1;
+
+      const bLayer =
+
+        b.placement.layer === "BEHIND" ? 0 : 1;
+
+      return aLayer - bLayer;
+
+    });
+
+    for (const item of ordered) {
 
       if (
 
@@ -1170,8 +1231,7 @@
 
       );
 
-      // 作品遮擋或暫時消失時不繪製，
-      // 但保留造型資料。
+      // 暫時消失不刪除資料。
 
       if (!track) {
 
@@ -1229,13 +1289,10 @@
 
 
   /***********************************************
-   * 17｜預留 AI 圖片載入接口
-   *
-   * STEP 2.3 使用。
-   * 本函式不會自行呼叫 OpenAI。
+   * 13｜設定 AI 智慧附著參數
    ***********************************************/
 
-  function setImage(id, source) {
+  function setPlacement(id, placement) {
 
     const item = attachments.get(String(id));
 
@@ -1243,37 +1300,151 @@
 
       !item ||
 
-      typeof source !== "string" ||
+      !placement ||
 
-      !source.trim()
+      typeof placement !== "object"
 
     ) {
 
-      return Promise.resolve(false);
+      return false;
 
     }
 
-    return new Promise(function (resolve) {
+    item.placement = normalizePlacement(
+
+      Object.assign(
+
+        {},
+
+        item.placement,
+
+        placement
+
+      )
+
+    );
+
+    emit(
+
+      "mindspace:attachment-placement-updated",
+
+      serialize(item)
+
+    );
+
+    return true;
+
+  }
+
+
+  /***********************************************
+   * 14｜生成狀態管理
+   ***********************************************/
+
+  function setGenerationState(id, status, error) {
+
+    const item = attachments.get(String(id));
+
+    if (!item) {
+
+      return false;
+
+    }
+
+    const allowed = [
+
+      "waiting-ai",
+
+      "analyzing",
+
+      "generating",
+
+      "image-ready",
+
+      "failed"
+
+    ];
+
+    if (!allowed.includes(status)) {
+
+      return false;
+
+    }
+
+    if (
+
+      status === "image-ready" &&
+
+      !item.image
+
+    ) {
+
+      return false;
+
+    }
+
+    const previousStatus = item.status;
+
+    item.status = status;
+
+    item.error = String(error || "");
+
+    if (
+
+      status === "failed" &&
+
+      previousStatus !== "failed"
+
+    ) {
+
+      state.failedCount++;
+
+      state.lastError = item.error;
+
+    }
+
+    emit(
+
+      "mindspace:attachment-state-changed",
+
+      serialize(item)
+
+    );
+
+    return true;
+
+  }
+
+
+  /***********************************************
+   * 15｜圖片載入工具
+   ***********************************************/
+
+  function loadImage(source) {
+
+    return new Promise(function (resolve, reject) {
 
       const image = new Image();
 
-      item.imageLoading = true;
+      let finished = false;
 
       const timeout = setTimeout(
 
         function () {
 
-          finish(false);
+          finish(
+
+            new Error("圖片載入逾時")
+
+          );
 
         },
 
-        15000
+        CONFIG.IMAGE_TIMEOUT
 
       );
 
-      let finished = false;
-
-      function finish(success) {
+      function finish(error) {
 
         if (finished) return;
 
@@ -1285,63 +1456,385 @@
 
         image.onerror = null;
 
-        if (
+        if (error) {
 
-          attachments.get(item.id) !== item
-
-        ) {
-
-          resolve(false);
-
-          return;
-
-        }
-
-        item.imageLoading = false;
-
-        if (success) {
-
-          item.image = image;
-
-          item.imageSource = source;
-
-          item.status = "image-ready";
-
-          emit(
-
-            "mindspace:attachment-image-ready",
-
-            serialize(item)
-
-          );
+          reject(error);
 
         } else {
 
-          state.lastError =
-
-            "造型圖片載入失敗";
+          resolve(image);
 
         }
-
-        resolve(success);
 
       }
 
       image.onload = function () {
 
-        finish(image.naturalWidth > 0);
+        if (
+
+          image.naturalWidth <= 0 ||
+
+          image.naturalHeight <= 0
+
+        ) {
+
+          finish(
+
+            new Error("圖片尺寸不正確")
+
+          );
+
+          return;
+
+        }
+
+        finish(null);
 
       };
 
       image.onerror = function () {
 
-        finish(false);
+        finish(
+
+          new Error("圖片載入失敗")
+
+        );
 
       };
 
       image.src = source;
 
     });
+
+  }
+
+
+  /***********************************************
+   * 16｜保留原有圖片接口
+   *
+   * 此接口本身不代表 OpenAI 真實生成。
+   ***********************************************/
+
+  async function setImage(id, source) {
+
+    const item = attachments.get(String(id));
+
+    if (
+
+      !item ||
+
+      !authorized() ||
+
+      typeof source !== "string" ||
+
+      !source.trim()
+
+    ) {
+
+      return false;
+
+    }
+
+    const revision = ++item.imageRevision;
+
+    item.imageLoading = true;
+
+    try {
+
+      const image = await loadImage(source);
+
+      if (
+
+        attachments.get(item.id) !== item ||
+
+        item.imageRevision !== revision ||
+
+        !authorized()
+
+      ) {
+
+        return false;
+
+      }
+
+      item.image = image;
+
+      item.imageSource = source;
+
+      item.provenance = {
+
+        provider: "UNVERIFIED",
+
+        verified: false
+
+      };
+
+      item.status = "image-ready";
+
+      item.error = "";
+
+      emit(
+
+        "mindspace:attachment-image-ready",
+
+        serialize(item)
+
+      );
+
+      return true;
+
+    } catch (error) {
+
+      if (
+
+        attachments.get(item.id) === item &&
+
+        item.imageRevision === revision
+
+      ) {
+
+        setGenerationState(
+
+          item.id,
+
+          "failed",
+
+          error.message
+
+        );
+
+      }
+
+      return false;
+
+    } finally {
+
+      if (item.imageRevision === revision) {
+
+        item.imageLoading = false;
+
+      }
+
+    }
+
+  }
+
+
+  /***********************************************
+   * 17｜接收真實 OpenAI 生成結果
+   *
+   * 下一階段由 spatial-ai.js 及生成模組呼叫。
+   ***********************************************/
+
+  async function setGeneratedImage(
+
+    id,
+
+    result,
+
+    placement
+
+  ) {
+
+    const item = attachments.get(String(id));
+
+    if (!item || !authorized()) {
+
+      return false;
+
+    }
+
+    if (
+
+      !result ||
+
+      result.success !== true ||
+
+      result.provider !== "OpenAI" ||
+
+      !result.responseId ||
+
+      !result.requestId ||
+
+      typeof result.image !== "string" ||
+
+      !result.image.startsWith(
+
+        "data:image/png;base64,"
+
+      ) ||
+
+      result.cached === true
+
+    ) {
+
+      setGenerationState(
+
+        item.id,
+
+        "failed",
+
+        "未取得符合要求的 OpenAI 生成結果"
+
+      );
+
+      return false;
+
+    }
+
+    const revision = ++item.imageRevision;
+
+    item.imageLoading = true;
+
+    try {
+
+      const image = await loadImage(
+
+        result.image
+
+      );
+
+      if (
+
+        attachments.get(item.id) !== item ||
+
+        item.imageRevision !== revision ||
+
+        !authorized()
+
+      ) {
+
+        return false;
+
+      }
+
+      const anchorModule = getAnchor();
+
+      if (
+
+        !anchorModule ||
+
+        anchorModule.getStatus().cameraSession !==
+
+          item.anchor.cameraSession ||
+
+        getLiveStream() !== item.stream
+
+      ) {
+
+        setGenerationState(
+
+          item.id,
+
+          "failed",
+
+          "攝影機來源已變更"
+
+        );
+
+        return false;
+
+      }
+
+      if (placement) {
+
+        item.placement = normalizePlacement(
+
+          Object.assign(
+
+            {},
+
+            item.placement,
+
+            placement
+
+          )
+
+        );
+
+      }
+
+      item.image = image;
+
+      item.imageSource = result.image;
+
+      item.provenance = {
+
+        provider: "OpenAI",
+
+        verified: true,
+
+        responseId: String(result.responseId),
+
+        requestId: String(result.requestId),
+
+        cached: false,
+
+        receivedAt: Date.now()
+
+      };
+
+      item.status = "image-ready";
+
+      item.error = "";
+
+      state.generatedCount++;
+
+      state.lastReason = "OPENAI_IMAGE_READY";
+
+      state.lastError = "";
+
+      console.info(
+
+        "[Mindspace Attachment] OpenAI 圖片已附著",
+
+        serialize(item)
+
+      );
+
+      emit(
+
+        "mindspace:attachment-image-ready",
+
+        serialize(item)
+
+      );
+
+      return true;
+
+    } catch (error) {
+
+      if (
+
+        attachments.get(item.id) === item &&
+
+        item.imageRevision === revision
+
+      ) {
+
+        setGenerationState(
+
+          item.id,
+
+          "failed",
+
+          error.message
+
+        );
+
+      }
+
+      return false;
+
+    } finally {
+
+      if (item.imageRevision === revision) {
+
+        item.imageLoading = false;
+
+      }
+
+    }
 
   }
 
@@ -1354,15 +1847,29 @@
 
     const item = attachments.get(String(id));
 
-    if (!item || !Number.isFinite(scale)) {
+    if (
+
+      !item ||
+
+      !Number.isFinite(scale)
+
+    ) {
 
       return false;
 
     }
 
-    item.scale = clamp(scale, 0.1, 3);
+    return setPlacement(
 
-    return true;
+      id,
+
+      {
+
+        scale: scale
+
+      }
+
+    );
 
   }
 
@@ -1375,13 +1882,201 @@
 
     const item = attachments.get(String(id));
 
-    if (!item || !Number.isFinite(radians)) {
+    if (
+
+      !item ||
+
+      !Number.isFinite(radians)
+
+    ) {
 
       return false;
 
     }
 
-    item.rotation = radians;
+    return setPlacement(
+
+      id,
+
+      {
+
+        rotation: radians
+
+      }
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 20｜取得指定作品生成資訊
+   ***********************************************/
+
+  function getAttachment(id) {
+
+    const item = attachments.get(String(id));
+
+    return item
+
+      ? serialize(item)
+
+      : null;
+
+  }
+
+  function getGenerationContext(id) {
+
+    const item = attachments.get(String(id));
+
+    const tracker = getTracker();
+
+    const anchorModule = getAnchor();
+
+    if (
+
+      !item ||
+
+      !tracker ||
+
+      !anchorModule ||
+
+      !authorized() ||
+
+      item.stream !== getLiveStream() ||
+
+      item.anchor.cameraSession !==
+
+        anchorModule.getStatus().cameraSession ||
+
+      !hasFreshTracks(Date.now())
+
+    ) {
+
+      return null;
+
+    }
+
+    const track = tracker.getTracks().find(
+
+      function (candidate) {
+
+        return (
+
+          sameIdentity(
+
+            candidate,
+
+            item.anchor
+
+          ) &&
+
+          validTrack(candidate)
+
+        );
+
+      }
+
+    );
+
+    if (!track) {
+
+      return null;
+
+    }
+
+    return {
+
+      attachmentId: item.id,
+
+      roleId: item.roleId,
+
+      part: item.part,
+
+      style: item.style,
+
+      imagePrompt: item.imagePrompt,
+
+      anchor: clone(item.anchor),
+
+      placement: clone(item.placement),
+
+      track: {
+
+        id: track.id,
+
+        bornAt: track.bornAt,
+
+        x: track.x,
+
+        y: track.y,
+
+        width: track.width,
+
+        height: track.height,
+
+        confidence: track.confidence
+
+      },
+
+      capturedAt: Date.now()
+
+    };
+
+  }
+
+
+  /***********************************************
+   * 21｜重新請求生成
+   ***********************************************/
+
+  function requestGeneration(id) {
+
+    const item = attachments.get(String(id));
+
+    if (
+
+      !item ||
+
+      !state.enabled ||
+
+      !authorized() ||
+
+      !getGenerationContext(id)
+
+    ) {
+
+      return false;
+
+    }
+
+    if (
+
+      item.status === "analyzing" ||
+
+      item.status === "generating" ||
+
+      item.imageLoading
+
+    ) {
+
+      return false;
+
+    }
+
+    item.generationRevision++;
+
+    item.status = "waiting-ai";
+
+    item.error = "";
+
+    emit(
+
+      "mindspace:attachment-generation-request",
+
+      serialize(item)
+
+    );
 
     return true;
 
@@ -1389,7 +2084,7 @@
 
 
   /***********************************************
-   * 20｜公開診斷資料
+   * 22｜公開診斷資料
    ***********************************************/
 
   function serialize(item) {
@@ -1408,9 +2103,11 @@
 
       anchor: clone(item.anchor),
 
-      scale: item.scale,
+      placement: clone(item.placement),
 
-      rotation: item.rotation,
+      scale: item.placement.scale,
+
+      rotation: item.placement.rotation,
 
       status: item.status,
 
@@ -1419,6 +2116,18 @@
       hasImage: Boolean(item.image),
 
       imageLoading: item.imageLoading,
+
+      generationRevision:
+
+        item.generationRevision,
+
+      provenance: item.provenance
+
+        ? clone(item.provenance)
+
+        : null,
+
+      error: item.error,
 
       lastPosition: item.lastPosition
 
@@ -1444,6 +2153,12 @@
 
   function getStatus() {
 
+    const items = Array.from(
+
+      attachments.values()
+
+    );
+
     return {
 
       version: CONFIG.VERSION,
@@ -1462,6 +2177,34 @@
 
       hiddenCount: state.hiddenCount,
 
+      generatedCount: state.generatedCount,
+
+      failedCount: state.failedCount,
+
+      waitingCount: items.filter(
+
+        item => item.status === "waiting-ai"
+
+      ).length,
+
+      analyzingCount: items.filter(
+
+        item => item.status === "analyzing"
+
+      ).length,
+
+      generatingCount: items.filter(
+
+        item => item.status === "generating"
+
+      ).length,
+
+      imageReadyCount: items.filter(
+
+        item => item.status === "image-ready"
+
+      ).length,
+
       lastAttachmentId: state.lastAttachmentId,
 
       lastReason: state.lastReason,
@@ -1474,10 +2217,7 @@
 
 
   /***********************************************
-   * 21｜重置測試造型
-   *
-   * 只清除本模組的暫時渲染資料，
-   * 不刪除角色記憶或 Firebase 素材。
+   * 23｜重置與隱藏
    ***********************************************/
 
   function reset() {
@@ -1491,6 +2231,8 @@
     state.lastAttachmentId = null;
 
     state.lastReason = "RESET";
+
+    state.lastError = "";
 
   }
 
@@ -1526,7 +2268,7 @@
 
 
   /***********************************************
-   * 22｜事件監聽
+   * 24｜事件監聽
    ***********************************************/
 
   window.addEventListener(
@@ -1534,6 +2276,28 @@
     "mindspace:companion-attachment-request",
 
     onAttachmentRequest
+
+  );
+
+  window.addEventListener(
+
+    "mindspace:spatial-ai-auth-changed",
+
+    function (event) {
+
+      if (
+
+        event.detail &&
+
+        event.detail.authorized === false
+
+      ) {
+
+        reset();
+
+      }
+
+    }
 
   );
 
@@ -1563,7 +2327,7 @@
 
 
   /***********************************************
-   * 23｜公開接口
+   * 25｜公開接口
    ***********************************************/
 
   window.MindspaceSpatialAttachment = {
@@ -1582,11 +2346,23 @@
 
     setImage,
 
+    setGeneratedImage,
+
+    setPlacement,
+
+    setGenerationState,
+
     setScale,
 
     setRotation,
 
+    getAttachment,
+
     getAttachments,
+
+    getGenerationContext,
+
+    requestGeneration,
 
     getStatus
 
@@ -1594,7 +2370,7 @@
 
   console.info(
 
-    "[Mindspace Attachment] V1.0.0 Ready"
+    "[Mindspace Attachment] V2.0.0 Ready"
 
   );
 
