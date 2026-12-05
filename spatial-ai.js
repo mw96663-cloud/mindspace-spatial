@@ -559,11 +559,17 @@ OPENAI_VISION_TIMEOUT: 90000,
 
         );
 
-     }, action === "generateImage"
+ }, action === "generateImage"
 
   ? CONFIG.OPENAI_IMAGE_TIMEOUT
 
-  : action === "observeVision"
+  : (
+
+      action === "observeVision" ||
+
+      action === "analyzeAttachment"
+
+    )
 
     ? CONFIG.OPENAI_VISION_TIMEOUT
 
@@ -1813,7 +1819,460 @@ async function requestImagination(
 /*************************************************
  * OpenAI Vision 真實影像理解
  *************************************************/
+/*************************************************
+ * STEP 2.3.3
+ *
+ * OpenAI 智慧造型附著分析
+ * V1.0.0
+ *
+ * 01 真實攝影機影像
+ * 02 兒童自由想像
+ * 03 保留原始定位
+ * 04 AI 自主附著參數
+ * 05 OpenAI 來源驗證
+ * 06 作品身分驗證
+ *************************************************/
 
+async function analyzeAttachment(
+  image,
+  context = {}
+) {
+
+  /***********************************************
+   * 01｜授權驗證
+   ***********************************************/
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+
+      "請重新登入管理員"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 02｜影像驗證
+   ***********************************************/
+
+  if (
+
+    typeof image !== "string" ||
+
+    image.length > 1500000 ||
+
+    !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)
+
+  ) {
+
+    throw new Error(
+
+      "智慧附著影像格式錯誤或檔案過大"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 03｜作品資料驗證
+   ***********************************************/
+
+  if (
+
+    !context ||
+
+    !context.attachmentId ||
+
+    !context.roleId ||
+
+    !context.anchor ||
+
+    !context.track
+
+  ) {
+
+    throw new Error(
+
+      "缺少智慧附著分析資料"
+
+    );
+
+  }
+
+  const contextJSON = JSON.stringify(
+
+    context
+
+  );
+
+  if (contextJSON.length > 6000) {
+
+    throw new Error(
+
+      "智慧附著分析資料過長"
+
+    );
+
+  }
+
+  const snapshot = JSON.parse(
+
+    contextJSON
+
+  );
+
+
+  /***********************************************
+   * 04｜真實 OpenAI 分析
+   *
+   * 沿用原有授權、Bridge 與 Vision 通道。
+   ***********************************************/
+
+  const result = await requestImagination(
+
+    "analyzeAttachment",
+
+    {
+
+      image: image,
+
+      context: snapshot
+
+    },
+
+    "vision"
+
+  );
+
+
+  /***********************************************
+   * 05｜OpenAI 來源驗證
+   ***********************************************/
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.type !== "ATTACHMENT_PLAN" ||
+
+    !result.responseId ||
+
+    !result.requestId
+
+  ) {
+
+    throw new Error(
+
+      "未取得有效的 OpenAI 智慧附著分析"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 06｜作品身分驗證
+   ***********************************************/
+
+  if (
+
+    String(result.attachmentId) !==
+
+      String(snapshot.attachmentId) ||
+
+    String(result.roleId) !==
+
+      String(snapshot.roleId)
+
+  ) {
+
+    throw new Error(
+
+      "AI 回傳的作品身分不一致"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 07｜保護兒童指定位置
+   ***********************************************/
+
+  const originalAnchor = snapshot.anchor;
+
+  const returnedAnchor = result.anchor;
+
+  if (
+
+    !returnedAnchor ||
+
+    String(returnedAnchor.trackId) !==
+
+      String(originalAnchor.trackId) ||
+
+    returnedAnchor.trackBornAt !==
+
+      originalAnchor.trackBornAt ||
+
+    returnedAnchor.cameraSession !==
+
+      originalAnchor.cameraSession ||
+
+    returnedAnchor.u !== originalAnchor.u ||
+
+    returnedAnchor.v !== originalAnchor.v
+
+  ) {
+
+    throw new Error(
+
+      "AI 回傳的定位資料不一致"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 08｜圖片生成描述驗證
+   ***********************************************/
+
+  if (
+
+    typeof result.imagePrompt !== "string" ||
+
+    !result.imagePrompt.trim() ||
+
+    result.imagePrompt.length > 2400
+
+  ) {
+
+    throw new Error(
+
+      "AI 沒有提供有效圖片生成描述"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 09｜附著參數驗證
+   ***********************************************/
+
+  const placement = result.placement;
+
+  if (
+
+    !placement ||
+
+    typeof placement !== "object"
+
+  ) {
+
+    throw new Error(
+
+      "AI 沒有提供智慧附著參數"
+
+    );
+
+  }
+
+  function validNumber(value, min, max) {
+
+    return (
+
+      typeof value === "number" &&
+
+      Number.isFinite(value) &&
+
+      value >= min &&
+
+      value <= max
+
+    );
+
+  }
+
+  if (
+
+    !validNumber(
+
+      placement.pivotU,
+
+      0,
+
+      1
+
+    ) ||
+
+    !validNumber(
+
+      placement.pivotV,
+
+      0,
+
+      1
+
+    ) ||
+
+    !validNumber(
+
+      placement.scale,
+
+      0.1,
+
+      3
+
+    ) ||
+
+    !validNumber(
+
+      placement.rotation,
+
+      -Math.PI * 2,
+
+      Math.PI * 2
+
+    ) ||
+
+    !validNumber(
+
+      placement.opacity,
+
+      0.1,
+
+      1
+
+    ) ||
+
+    !["FRONT", "BEHIND"].includes(
+
+      placement.layer
+
+    )
+
+  ) {
+
+    throw new Error(
+
+      "AI 附著參數超出有效範圍"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 10｜建立有效分析結果
+   ***********************************************/
+
+  const output = {
+
+    success: true,
+
+    provider: "OpenAI",
+
+    type: "ATTACHMENT_PLAN",
+
+    attachmentId: snapshot.attachmentId,
+
+    roleId: snapshot.roleId,
+
+    responseId: result.responseId,
+
+    requestId: result.requestId,
+
+    model: result.model,
+
+    description: result.description || "",
+
+    reasoning: result.reasoning || "",
+
+    imagePrompt: result.imagePrompt.trim(),
+
+    anchor: JSON.parse(
+
+      JSON.stringify(originalAnchor)
+
+    ),
+
+    placement: {
+
+      pivotU: placement.pivotU,
+
+      pivotV: placement.pivotV,
+
+      scale: placement.scale,
+
+      rotation: placement.rotation,
+
+      opacity: placement.opacity,
+
+      layer: placement.layer,
+
+      protectBody:
+
+        placement.layer === "BEHIND",
+
+      source: "OpenAI"
+
+    },
+
+    elapsedMs: result.elapsedMs,
+
+    quota: result.quota
+
+  };
+
+
+  /***********************************************
+   * 11｜真實分析診斷
+   ***********************************************/
+
+  console.info(
+
+    "[Mindspace AI] 智慧附著分析完成",
+
+    {
+
+      attachmentId: output.attachmentId,
+
+      roleId: output.roleId,
+
+      provider: output.provider,
+
+      responseId: output.responseId,
+
+      requestId: output.requestId,
+
+      imagePrompt: output.imagePrompt,
+
+      placement: output.placement
+
+    }
+
+  );
+
+  emit(
+
+    "mindspace:attachment-plan-ready",
+
+    output
+
+  );
+
+  return output;
+
+}
 async function observeVision(
   image,
   context = {}
@@ -2694,6 +3153,8 @@ openaiCheck: openaiCheck,
 understand: understand,
 
 generateImage: generateImage,
+
+analyzeAttachment: analyzeAttachment,
 
 observeVision: observeVision,
 
