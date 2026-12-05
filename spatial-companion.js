@@ -159,15 +159,18 @@ function resolveCurrentRole() {
     return getActiveRole();
   }
 
-  const tracker = window.MindspaceSpatialTracker;
+   const tracker = window.MindspaceSpatialTracker;
 
   if (
     !tracker ||
     !tracker.getStatus().running
   ) {
-    return null;
-  }
 
+    clearActiveRole();
+
+    return null;
+
+  }
   const visible = tracker.getTracks()
     .filter(function(track) {
 
@@ -785,7 +788,7 @@ visualObservation: getLatestVision(),
         "保留原始積木",
         "可以依據有效的 OpenAI Vision 觀察描述積木顏色、形狀與結構",
 
-"視覺觀察只是近期桌面資訊，不代表精準角色配對或即時部位定位",
+"視覺觀察可能是近期桌面資訊或歷史視覺記憶，必須依據 memoryStatus 判斷，不代表即時影像、精準角色配對或部位定位",
 
 "兒童對作品的描述優先於 AI 的視覺推測",
 
@@ -1072,12 +1075,23 @@ state.busy ||
     "不要自行決定兒童作品的身分、名稱或造型。",
 
    
-"你可以使用世界資訊中的 visualObservation，這是 OpenAI 根據實際攝影機影像產生的近期觀察。",
+"你可以使用世界資訊中的 visualObservation，這是 OpenAI 根據實際攝影機影像產生的真實視覺觀察。",
 
-"如果有有效視覺觀察，可以自然提及作品的顏色、形狀與結構。",
+"使用視覺觀察之前，必須先確認 memoryStatus 與 isRecent。",
 
-"優先關心新出現的作品，以及觀察中合理確認的造型變化。",
+"當 memoryStatus 為 RECENT_OBSERVATION 且 isRecent 為 true 時，可以自然描述近期觀察到的積木顏色、形狀與結構，但不得宣稱正在即時觀看。",
 
+"當 memoryStatus 為 HISTORICAL_OBSERVATION 時，只能將視覺資料作為歷史記憶，使用剛才看到、之前看到等說法。",
+
+"不得將歷史視覺記憶當成目前畫面，也不得依據歷史記憶確認目前作品的顏色、形狀、位置或部位。",
+
+"如果沒有有效的視覺觀察，只能依據真實追蹤資訊與兒童的對話記憶進行引導。",
+
+"即使作品正在移動、拆解或重新拼接，也應尊重兒童的創作過程，不要求兒童停止操作。",
+
+"優先關心新出現的作品，以及近期觀察中合理確認的造型變化。",
+
+"歷史視覺記憶可以用於延續之前的對話與想像，但不能用來選定目前作品或確認造型附加位置。",
 "不要將整體桌面觀察擅自配對到特定角色。",
 
 "兒童自己描述的作品意義，永遠優先於 AI 的視覺推測。",
