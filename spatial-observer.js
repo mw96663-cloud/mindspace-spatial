@@ -1111,7 +1111,35 @@ async function observeVisionAutomatically() {
   /***********************************************
    * 作品觀察資料
    ***********************************************/
+function getTracker() {
+  return window.MindspaceSpatialTracker || null;
+}
 
+function getCompanion() {
+  return window.MindspaceSpatialCompanion || null;
+}
+
+function getVoice() {
+  return window.MindspaceSpatialVoice || null;
+}
+
+function getAI() {
+  return window.MindspaceSpatialAI || null;
+}
+
+function emit(name, detail) {
+
+  window.dispatchEvent(
+    new CustomEvent(name, {
+      detail: detail || {}
+    })
+  );
+
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
   function createRecord(track, now) {
 
     const id = String(track.id);
@@ -2484,6 +2512,21 @@ vision: {
     };
 
   }
+ function getRecords() {
+
+  return clone(
+    Array.from(records.values())
+  );
+
+}
+
+function getActiveRecord() {
+
+  const record = records.get(state.activeId);
+
+  return record ? clone(record) : null;
+
+}
   /***********************************************
    * 生命週期
    ***********************************************/
