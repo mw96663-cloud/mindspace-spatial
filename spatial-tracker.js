@@ -14,13 +14,13 @@
 
   const CONFIG = {
 
-    VERSION: "3.2.0",
+    VERSION: "3.3.0",
 
     MODEL_VERSION: 3,
 
     WORKER_URL:
 
-      "./spatial-tracking-worker.js?v=3.2.1",
+      "./spatial-tracking-worker.js?v=3.3.0",
 
     AI_INTERVAL: 1200,
 
@@ -40,10 +40,9 @@
 
     FADE_TIME: 650,
 
-OCCLUSION_GRACE: 650,
+OCCLUSION_GRACE: 8500,
 
-OCCLUSION_FADE: 900,
-
+OCCLUSION_FADE: 1500,
 RECOVERY_SMOOTHING: 40,
 
     MAX_ERRORS: 5,
