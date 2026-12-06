@@ -1,0 +1,1105 @@
+/*************************************************
+ * Mindspace Spatial Character AI V1.0.0
+ *
+ * STEP 3.2
+ *
+ * 01 取得真實作品掃描
+ * 02 保留原始積木圖片
+ * 03 整合兒童創作描述
+ * 04 支援指定位置
+ * 05 真實 OpenAI 圖片編輯
+ * 06 完整角色透明 PNG
+ * 07 防止重複生成
+ * 08 保留生成結果與來源
+ * 09 預留持續圖片編輯接口
+ *************************************************/
+
+(function () {
+
+  "use strict";
+
+  if (window.MindspaceSpatialCharacterAI) return;
+
+  const CONFIG = {
+
+    VERSION: "1.0.0",
+
+    MAX_QUEUE: 15,
+
+    MAX_CHARACTERS: 30,
+
+    WAIT_INTERVAL: 250,
+
+    WAIT_TIMEOUT: 300000,
+
+    IMAGE_TIMEOUT: 20000
+
+  };
+
+  const characters = new Map();
+
+  const acceptedRequests = new Set();
+
+  const queue = [];
+
+  let running = false;
+
+  let generation = 0;
+
+  let completedCount = 0;
+
+  let failedCount = 0;
+
+  let lastStage = "READY";
+
+  let lastError = "";
+
+  let lastCharacterId = null;
+
+  let activeJob = null;
+
+  /***********************************************
+   * 01｜基本工具
+   ***********************************************/
+
+  function getAI() {
+
+    return window.MindspaceSpatialAI;
+
+  }
+
+  function getScanModule() {
+
+    return window.MindspaceSpatialScan;
+
+  }
+
+  function authorized() {
+
+    const ai = getAI();
+
+    return Boolean(ai && ai.isAuthorized());
+
+  }
+
+  function clean(value, max = 1500) {
+
+    return String(
+
+      value == null ? "" : value
+
+    ).trim().slice(0, max);
+
+  }
+
+  function delay(ms) {
+
+    return new Promise(resolve => {
+
+      setTimeout(resolve, ms);
+
+    });
+
+  }
+
+  function emit(name, detail = {}) {
+
+    window.dispatchEvent(
+
+      new CustomEvent(name, {
+
+        detail: detail
+
+      })
+
+    );
+
+  }
+
+  function setStage(stage, detail = {}) {
+
+    lastStage = stage;
+
+    emit(
+
+      "mindspace:character-ai-stage",
+
+      {
+
+        stage: stage,
+
+        ...detail
+
+      }
+
+    );
+
+  }
+
+  /***********************************************
+   * 02｜驗證生成工作
+   ***********************************************/
+
+  function assertActive(job) {
+
+    if (
+
+      job.generation !== generation ||
+
+      !authorized()
+
+    ) {
+
+      const error = new Error("角色生成已取消");
+
+      error.cancelled = true;
+
+      throw error;
+
+    }
+
+  }
+
+  /***********************************************
+   * 03｜等待圖片通道
+   ***********************************************/
+
+  async function waitImageChannel(job) {
+
+    const startedAt = Date.now();
+
+    while (
+
+      Date.now() - startedAt < CONFIG.WAIT_TIMEOUT
+
+    ) {
+
+      assertActive(job);
+
+      const ai = getAI();
+
+      const status = ai.getImaginationStatus();
+
+      if (!status.imageBusy) {
+
+        return;
+
+      }
+
+      setStage("WAITING_IMAGE_CHANNEL", {
+
+        jobId: job.id
+
+      });
+
+      await delay(CONFIG.WAIT_INTERVAL);
+
+    }
+
+    throw new Error("等待圖片生成通道逾時");
+
+  }
+
+  /***********************************************
+   * 04｜確認掃描身分
+   ***********************************************/
+
+  function findScan(request) {
+
+    const scanModule = getScanModule();
+
+    const tracker = window.MindspaceSpatialTracker;
+
+    if (!scanModule || !tracker) {
+
+      throw new Error("作品掃描模組尚未載入");
+
+    }
+
+    const roleId = String(request.roleId);
+
+    const track = tracker.getTracks().find(item =>
+
+      String(item.id) === roleId &&
+
+      item.visible === true &&
+
+      item.state === "detected"
+
+    );
+
+    if (!track) {
+
+      throw new Error("目前沒有可確認的實體作品");
+
+    }
+
+    const session = scanModule.getStatus().cameraSession;
+
+    const scans = scanModule.getScans(true);
+
+    const scan = scans.reverse().find(item =>
+
+      item.roleId === roleId &&
+
+      item.trackBornAt === track.bornAt &&
+
+      item.cameraSession === session
+
+    );
+
+    if (!scan || !scan.rawImage) {
+
+      throw new Error("作品尚未完成自動掃描");
+
+    }
+
+    if (request.anchor) {
+
+      const anchor = request.anchor;
+
+      if (
+
+        String(anchor.trackId) !== String(track.id) ||
+
+        anchor.trackBornAt !== track.bornAt ||
+
+        !Number.isFinite(anchor.u) ||
+
+        !Number.isFinite(anchor.v) ||
+
+        anchor.u < 0 ||
+
+        anchor.u > 1 ||
+
+        anchor.v < 0 ||
+
+        anchor.v > 1
+
+      ) {
+
+        throw new Error("指定位置與掃描作品不一致");
+
+      }
+
+    }
+
+    return scan;
+
+  }
+
+  /***********************************************
+   * 05｜讀取生成圖片
+   ***********************************************/
+
+  function loadImage(source) {
+
+    return new Promise((resolve, reject) => {
+
+      const image = new Image();
+
+      const timer = setTimeout(() => {
+
+        reject(new Error("角色圖片載入逾時"));
+
+      }, CONFIG.IMAGE_TIMEOUT);
+
+      image.onload = function () {
+
+        clearTimeout(timer);
+
+        resolve(image);
+
+      };
+
+      image.onerror = function () {
+
+        clearTimeout(timer);
+
+        reject(new Error("角色圖片無法讀取"));
+
+      };
+
+      image.src = source;
+
+    });
+
+  }
+
+  /***********************************************
+   * 06｜驗證真正透明背景
+   ***********************************************/
+
+  async function inspectImage(source) {
+
+    const image = await loadImage(source);
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = 256;
+
+    canvas.height = 256;
+
+    const ctx = canvas.getContext("2d", {
+
+      willReadFrequently: true
+
+    });
+
+    ctx.drawImage(
+
+      image,
+
+      0, 0,
+
+      canvas.width,
+
+      canvas.height
+
+    );
+
+    const pixels = ctx.getImageData(
+
+      0, 0,
+
+      canvas.width,
+
+      canvas.height
+
+    ).data;
+
+    let transparent = 0;
+
+    let visible = 0;
+
+    for (let i = 3; i < pixels.length; i += 4) {
+
+      if (pixels[i] <= 8) {
+
+        transparent++;
+
+      }
+
+      if (pixels[i] >= 64) {
+
+        visible++;
+
+      }
+
+    }
+
+    const total = canvas.width * canvas.height;
+
+    const transparentRatio = transparent / total;
+
+    const visibleRatio = visible / total;
+
+    if (
+
+      transparentRatio < 0.01 ||
+
+      visibleRatio < 0.005
+
+    ) {
+
+      throw new Error(
+
+        "OpenAI 圖片未取得有效透明角色"
+
+      );
+
+    }
+
+    return {
+
+      width: image.naturalWidth,
+
+      height: image.naturalHeight,
+
+      transparentRatio: transparentRatio,
+
+      visibleRatio: visibleRatio
+
+    };
+
+  }
+
+  /***********************************************
+   * 07｜角色資料輸出
+   ***********************************************/
+
+  function serialize(item, includeImage = false) {
+
+    if (!item) return null;
+
+    const output = {
+
+      id: item.id,
+
+      scanId: item.scanId,
+
+      identity: item.identity,
+
+      roleId: item.roleId,
+
+      trackId: item.trackId,
+
+      trackBornAt: item.trackBornAt,
+
+      cameraSession: item.cameraSession,
+
+      position: {
+
+        ...item.position
+
+      },
+
+      description: item.description,
+
+      revision: item.revision,
+
+      createdAt: item.createdAt,
+
+      updatedAt: item.updatedAt,
+
+      imageInfo: {
+
+        ...item.imageInfo
+
+      },
+
+      provenance: {
+
+        ...item.provenance
+
+      },
+
+      hasImage: Boolean(item.image)
+
+    };
+
+    if (includeImage) {
+
+      output.image = item.image;
+
+    }
+
+    return output;
+
+  }
+
+  /***********************************************
+   * 08｜尋找同一掃描作品的數位角色
+   ***********************************************/
+
+  function findCharacter(identity) {
+
+    return Array.from(
+
+      characters.values()
+
+    ).find(item => item.identity === identity) || null;
+
+  }
+
+  /***********************************************
+   * 09｜執行完整角色生成
+   ***********************************************/
+
+  async function generate(job) {
+
+    assertActive(job);
+
+    const scan = job.scan;
+
+    const previous = job.characterId
+
+      ? characters.get(job.characterId)
+
+      : findCharacter(scan.identity);
+
+    if (
+
+      !previous &&
+
+      characters.size >= CONFIG.MAX_CHARACTERS
+
+    ) {
+
+      throw new Error("完整角色數量已達上限");
+
+    }
+
+    const ai = getAI();
+
+    if (
+
+      !ai ||
+
+      typeof ai.editCharacterImage !== "function"
+
+    ) {
+
+      throw new Error("找不到完整角色圖片編輯接口");
+
+    }
+
+    await waitImageChannel(job);
+
+    assertActive(job);
+
+    setStage("GENERATING_CHARACTER", {
+
+      jobId: job.id,
+
+      scanId: scan.id,
+
+      roleId: scan.roleId
+
+    });
+
+    const description = [
+
+      job.description,
+
+      job.style,
+
+      job.imagePrompt
+
+        ? "Additional visual guidance: " + job.imagePrompt
+
+        : ""
+
+    ].filter(Boolean).join("\n").slice(0, 3000);
+
+    const result = await ai.editCharacterImage({
+
+      scanId: scan.id,
+
+      image: previous
+
+        ? previous.image
+
+        : scan.rawImage,
+
+      maskedImage: previous
+
+        ? null
+
+        : scan.maskedImage,
+
+      prompt: description,
+
+      anchor: previous
+
+        ? null
+
+        : job.anchor,
+
+      isRevision: Boolean(previous)
+
+    });
+
+    assertActive(job);
+
+    const imageInfo = await inspectImage(result.image);
+
+    assertActive(job);
+
+    const now = Date.now();
+
+    const item = {
+
+      id: previous
+
+        ? previous.id
+
+        : crypto.randomUUID(),
+
+      scanId: scan.id,
+
+      identity: scan.identity,
+
+      roleId: scan.roleId,
+
+      trackId: scan.trackId,
+
+      trackBornAt: scan.trackBornAt,
+
+      cameraSession: scan.cameraSession,
+
+      position: previous
+
+        ? { ...previous.position }
+
+        : { ...scan.position },
+
+      description: job.description,
+
+      image: result.image,
+
+      imageInfo: imageInfo,
+
+      revision: previous
+
+        ? previous.revision + 1
+
+        : 1,
+
+      createdAt: previous
+
+        ? previous.createdAt
+
+        : now,
+
+      updatedAt: now,
+
+      provenance: {
+
+        provider: "OpenAI",
+
+        verified: true,
+
+        responseId: result.responseId,
+
+        requestId: result.requestId,
+
+        model: result.model,
+
+        referenceImageUsed: true,
+
+        referenceCount: result.referenceCount,
+
+        cached: false,
+
+        generatedAt: now
+
+      }
+
+    };
+
+    characters.set(item.id, item);
+
+    lastCharacterId = item.id;
+
+    return serialize(item, true);
+
+  }
+
+  /***********************************************
+   * 10｜依序處理生成工作
+   ***********************************************/
+
+  async function processQueue() {
+
+    if (running) return;
+
+    running = true;
+
+    try {
+
+      while (queue.length) {
+
+        const job = queue.shift();
+
+        activeJob = job;
+
+        try {
+
+          const character = await generate(job);
+
+          completedCount++;
+
+          lastError = "";
+
+          setStage("COMPLETED", {
+
+            characterId: character.id,
+
+            scanId: character.scanId
+
+          });
+
+          emit(
+
+            "mindspace:character-ready",
+
+            character
+
+          );
+
+          console.info(
+
+            "[Mindspace Character AI] 生成完成",
+
+            {
+
+              id: character.id,
+
+              scanId: character.scanId,
+
+              provenance: character.provenance
+
+            }
+
+          );
+
+        } catch (error) {
+
+          if (!error.cancelled) {
+
+            failedCount++;
+
+            lastError = error.message;
+
+            setStage("FAILED", {
+
+              jobId: job.id,
+
+              message: error.message
+
+            });
+
+            emit(
+
+              "mindspace:character-error",
+
+              {
+
+                jobId: job.id,
+
+                roleId: job.scan.roleId,
+
+                message: error.message
+
+              }
+
+            );
+
+            console.error(
+
+              "[Mindspace Character AI]",
+
+              error.message
+
+            );
+
+          }
+
+        } finally {
+
+          activeJob = null;
+
+        }
+
+      }
+
+    } finally {
+
+      running = false;
+
+    }
+
+  }
+
+  /***********************************************
+   * 11｜接收兒童創作需求
+   ***********************************************/
+
+  function enqueue(request = {}) {
+
+    if (!authorized()) {
+
+      throw new Error("請重新登入管理員");
+
+    }
+
+    const description = clean(request.description);
+
+    if (!description) {
+
+      throw new Error("缺少兒童創作描述");
+
+    }
+
+    if (queue.length >= CONFIG.MAX_QUEUE) {
+
+      throw new Error("角色生成佇列已滿");
+
+    }
+
+    const requestId = clean(
+
+      request.requestId || crypto.randomUUID(),
+
+      200
+
+    );
+
+    if (acceptedRequests.has(requestId)) {
+
+      return null;
+
+    }
+
+    const scan = findScan(request);
+
+    const job = {
+
+      id: requestId,
+
+      generation: generation,
+
+      scan: scan,
+
+      description: description,
+
+      style: clean(request.style, 300),
+
+      imagePrompt: clean(request.imagePrompt, 1500),
+
+      anchor: request.anchor
+
+        ? {
+
+            u: request.anchor.u,
+
+            v: request.anchor.v
+
+          }
+
+        : null,
+
+      createdAt: Date.now()
+
+    };
+
+    acceptedRequests.add(requestId);
+
+    queue.push(job);
+
+    setStage("QUEUED", {
+
+      jobId: job.id,
+
+      scanId: scan.id
+
+    });
+
+    processQueue();
+
+    return job.id;
+
+  }
+
+  /***********************************************
+   * 12｜取得角色資料
+   ***********************************************/
+
+  function getCharacter(id, includeImage = false) {
+
+    return serialize(
+
+      characters.get(String(id)),
+
+      includeImage
+
+    );
+
+  }
+
+  function getLatestCharacter(includeImage = false) {
+
+    return getCharacter(
+
+      lastCharacterId,
+
+      includeImage
+
+    );
+
+  }
+
+  function getCharacters(includeImage = false) {
+
+    return Array.from(
+
+      characters.values()
+
+    ).map(item => serialize(item, includeImage));
+
+  }
+
+  /***********************************************
+   * 13｜取消尚未完成的工作
+   ***********************************************/
+
+  function cancelPending() {
+
+    generation++;
+
+    queue.length = 0;
+
+    setStage("CANCELLED");
+
+  }
+
+  /***********************************************
+   * 14｜診斷資訊
+   ***********************************************/
+
+  function getStatus() {
+
+    return {
+
+      version: CONFIG.VERSION,
+
+      running: running,
+
+      queueLength: queue.length,
+
+      characterCount: characters.size,
+
+      completedCount: completedCount,
+
+      failedCount: failedCount,
+
+      lastStage: lastStage,
+
+      lastError: lastError,
+
+      lastCharacterId: lastCharacterId,
+
+      activeJob: activeJob
+
+        ? {
+
+            id: activeJob.id,
+
+            scanId: activeJob.scan.id,
+
+            roleId: activeJob.scan.roleId
+
+          }
+
+        : null
+
+    };
+
+  }
+
+  /***********************************************
+   * 15｜接收 Companion 創作事件
+   ***********************************************/
+
+  window.addEventListener(
+
+    "mindspace:character-request",
+
+    function (event) {
+
+      try {
+
+        enqueue(event.detail || {});
+
+      } catch (error) {
+
+        failedCount++;
+
+        lastError = error.message;
+
+        setStage("FAILED", {
+
+          message: error.message
+
+        });
+
+        emit(
+
+          "mindspace:character-error",
+
+          {
+
+            message: error.message
+
+          }
+
+        );
+
+        console.error(
+
+          "[Mindspace Character AI]",
+
+          error.message
+
+        );
+
+      }
+
+    }
+
+  );
+
+  window.addEventListener(
+
+    "mindspace:spatial-ai-auth-changed",
+
+    function (event) {
+
+      if (
+
+        event.detail &&
+
+        event.detail.authorized === false
+
+      ) {
+
+        cancelPending();
+
+      }
+
+    }
+
+  );
+
+  window.addEventListener(
+
+    "pagehide",
+
+    cancelPending
+
+  );
+
+  /***********************************************
+   * 16｜公開模組
+   ***********************************************/
+
+  window.MindspaceSpatialCharacterAI = {
+
+    version: CONFIG.VERSION,
+
+    enqueue,
+
+    getCharacter,
+
+    getLatestCharacter,
+
+    getCharacters,
+
+    cancelPending,
+
+    getStatus
+
+  };
+
+  console.log(
+
+    "[Mindspace Character AI] V" +
+
+    CONFIG.VERSION +
+
+    " Ready"
+
+  );
+
+})();
