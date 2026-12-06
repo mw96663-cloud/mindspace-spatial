@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.7.0
+ * Mindspace Spatial Companion V1.8.0
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.7.0",
+    VERSION: "1.8.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -488,33 +488,365 @@ function resolveCurrentRole() {
       "local"
     );
   }
+/***********************************************
+ * STEP 3.5.1｜命名與首次角色轉譯
+ ***********************************************/
 
-  function saveName(role, name) {
+const pendingInitialCharacters = new Map();
 
-    const value = cleanText(name).slice(0, 100);
+function requestInitialCharacter(role) {
 
-    if (!role || !value) return false;
+  const ai = getAI();
 
-    role.name = value;
-    role.progress.name = true;
+  const tracker =
+    window.MindspaceSpatialTracker;
 
-    clearPending("named");
+  const scanModule =
+    window.MindspaceSpatialScan;
 
-    emit("mindspace:companion-role-updated", {
-      roleId: role.id,
-      name: role.name,
-      explicitlyNamed: true
-    });
+  const characterAI =
+    window.MindspaceSpatialCharacterAI;
 
-    emit("mindspace:companion-role-named", {
-      roleId: role.id,
-      name: role.name,
-      role: clone(role)
-    });
+  if (
 
-    return true;
+    !state.enabled ||
+
+    !role ||
+
+    !ai ||
+
+    !ai.isAuthorized() ||
+
+    !tracker ||
+
+    !scanModule ||
+
+    !characterAI
+
+  ) {
+
+    return false;
+
   }
 
+  const track = tracker.getTracks().find(
+    function(item) {
+
+      return (
+
+        String(item.id) === String(role.id) &&
+
+        item.visible === true &&
+
+        item.state === "detected"
+
+      );
+
+    }
+  );
+
+  if (!track) {
+
+    return false;
+
+  }
+
+  const cameraSession =
+    scanModule.getStatus().cameraSession;
+
+  const identity = [
+
+    cameraSession,
+
+    track.id,
+
+    track.bornAt
+
+  ].join(":");
+
+  const request = {
+
+    roleId: String(role.id),
+
+    trackBornAt: track.bornAt,
+
+    cameraSession: cameraSession,
+
+    identity: identity,
+
+    generation: state.generation,
+
+    requestId: crypto.randomUUID(),
+
+    initialOnly: true,
+
+    description: [
+
+      "將兒童原本的 Plus-Plus 積木作品轉譯為完整數位角色。",
+
+      "作品名稱：" + role.name,
+
+      role.description
+        ? "兒童作品描述：" + role.description
+        : "",
+
+      "保留原始積木的形狀、排列、比例、顏色及結構。",
+
+      "只進行統一的 Plus-Plus 積木 2.5D 視覺風格轉譯。",
+
+      "不得擅自增加眼睛、嘴巴、翅膀、尾巴、四肢或其他造型。",
+
+      "不得根據角色名稱自行改變作品外觀。",
+
+      "完整角色必須使用透明背景。"
+
+    ].filter(Boolean).join("\n"),
+
+    createdAt: Date.now()
+
+  };
+
+  const scan = scanModule.getScans().find(
+    function(item) {
+
+      return item.identity === identity;
+
+    }
+  );
+
+  if (!scan) {
+
+    pendingInitialCharacters.set(
+      identity,
+      request
+    );
+
+    console.info(
+
+      "[Mindspace Companion] 已記住命名，等待自動掃描",
+
+      role.name
+
+    );
+
+    return true;
+
+  }
+
+  pendingInitialCharacters.delete(identity);
+
+  try {
+
+    characterAI.enqueue(request);
+
+    return true;
+
+  } catch (error) {
+
+    console.warn(
+
+      "[Mindspace Companion] 首次角色生成未送出",
+
+      error.message
+
+    );
+
+    return false;
+
+  }
+
+}
+
+
+/***********************************************
+ * 掃描完成後，自動接續兒童命名需求
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:creation-scanned",
+
+  function(event) {
+
+    const scan = event.detail;
+
+    if (!scan || !scan.identity) {
+
+      return;
+
+    }
+
+    const request =
+      pendingInitialCharacters.get(
+        scan.identity
+      );
+
+    if (!request) {
+
+      return;
+
+    }
+
+    pendingInitialCharacters.delete(
+      scan.identity
+    );
+
+    if (
+
+      !state.enabled ||
+
+      request.generation !== state.generation ||
+
+      Date.now() - request.createdAt > 300000 ||
+
+      request.trackBornAt !== scan.trackBornAt ||
+
+      request.cameraSession !== scan.cameraSession
+
+    ) {
+
+      return;
+
+    }
+
+    const ai = getAI();
+
+    const characterAI =
+      window.MindspaceSpatialCharacterAI;
+
+    if (
+
+      !ai ||
+
+      !ai.isAuthorized() ||
+
+      !characterAI
+
+    ) {
+
+      return;
+
+    }
+
+    try {
+
+      characterAI.enqueue(request);
+
+      console.info(
+
+        "[Mindspace Companion] 掃描完成，接續命名生成",
+
+        request.roleId
+
+      );
+
+    } catch (error) {
+
+      console.warn(
+
+        "[Mindspace Companion] 命名生成失敗",
+
+        error.message
+
+      );
+
+    }
+
+  }
+
+);
+
+
+/***********************************************
+ * 清理尚未完成的命名生成需求
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:companion-stop",
+
+  function() {
+
+    pendingInitialCharacters.clear();
+
+  }
+
+);
+
+window.addEventListener(
+
+  "mindspace:spatial-ai-auth-changed",
+
+  function(event) {
+
+    if (
+
+      event.detail &&
+
+      event.detail.authorized === false
+
+    ) {
+
+      pendingInitialCharacters.clear();
+
+    }
+
+  }
+
+);
+
+window.addEventListener(
+
+  "pagehide",
+
+  function() {
+
+    pendingInitialCharacters.clear();
+
+  }
+
+);
+  function saveName(role, name) {
+
+  const value = cleanText(name).slice(0, 100);
+
+  if (!role || !value) return false;
+
+  role.name = value;
+
+  role.progress.name = true;
+
+  clearPending("named");
+
+  emit("mindspace:companion-role-updated", {
+
+    roleId: role.id,
+
+    name: role.name,
+
+    explicitlyNamed: true
+
+  });
+
+  emit("mindspace:companion-role-named", {
+
+    roleId: role.id,
+
+    name: role.name,
+
+    role: clone(role)
+
+  });
+
+  /***********************************************
+   * STEP 3.5.1｜命名後首次生成
+   ***********************************************/
+
+  requestInitialCharacter(role);
+
+  return true;
+
+}
   /***********************************************
    * 指尖定位接口
    ***********************************************/
