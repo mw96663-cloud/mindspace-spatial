@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.4.0",
+    VERSION: "1.5.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -1815,6 +1815,11 @@ if (window.MindspaceSpatialMask) {
   window.MindspaceSpatialMask.reset();
 
 }
+    if (window.MindspaceSpatialScan) {
+
+  window.MindspaceSpatialScan.reset();
+
+}
     original.stopCamera();
 
     if (window.MindspaceSpatialAttachment) {
@@ -1903,7 +1908,27 @@ if (window.MindspaceSpatialMask) {
         Tracker.getPixelTracks(W, H);
 
       cleanTrackStates();
+/***********************************************
+ * STEP 3.1｜自動作品掃描
+ ***********************************************/
 
+if (window.MindspaceSpatialScan) {
+
+  window.MindspaceSpatialScan.update(
+
+    video,
+
+    activeTracks,
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+}
 
       // 世界背景或鏡頭背景
 
