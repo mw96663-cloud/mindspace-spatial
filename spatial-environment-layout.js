@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Environment Layout V1.0.0
+ * Mindspace Environment Layout V1.1.0
  *
  * 01 擷取既有虛擬世界
  * 02 真實 OpenAI Vision 分析
@@ -20,7 +20,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_CAPTURE_WIDTH: 960,
 
