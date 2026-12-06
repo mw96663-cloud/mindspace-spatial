@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.5.0",
+    VERSION: "1.6.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2008,35 +2008,12 @@ if (!environmentDrawn) {
 
       updateSpatialCreatures(dt, time);
 
-     /***********************************************
- * STEP 2.4｜即時實體積木輪廓遮罩
+ /***********************************************
+ * STEP 3.3｜新版完整角色呈現
+ *
+ * Mask 仍用於自動掃描及影像擷取。
+ * 不再直接將攝影機遮罩繪製到虛擬世界。
  ***********************************************/
-
-if (
-
-  worldMode &&
-
-  window.MindspaceSpatialMask
-
-) {
-
-  window.MindspaceSpatialMask.draw(
-
-    ctx,
-
-    video,
-
-    activeTracks,
-
-    W,
-
-    H,
-
-    now
-
-  );
-
-}
       // 繪製各作品獨立光暈
 
       for (const track of activeTracks) {
@@ -2051,25 +2028,31 @@ if (
 
       }
 
-      /***********************************************
-       * STEP 2.2｜虛擬造型附著與跟隨
-       ***********************************************/
+    /***********************************************
+ * STEP 3.3｜完整 AI 數位角色渲染
+ ***********************************************/
 
-      if (window.MindspaceSpatialAttachment) {
+if (
 
-        window.MindspaceSpatialAttachment.draw(
+  worldMode &&
 
-          ctx,
+  window.MindspaceSpatialCharacter
 
-          activeTracks,
+) {
 
-          W,
+  window.MindspaceSpatialCharacter.draw(
 
-          H
+    ctx,
 
-        );
+    W,
 
-      }
+    H,
+
+    now
+
+  );
+
+}
       // 降低介面文字更新頻率
 
       if (now - lastInfoUpdate > 250) {
