@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.7.0",
+    VERSION: "1.7.1",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2034,12 +2034,112 @@ if (!environmentDrawn) {
 
       updateSpatialCreatures(dt, time);
 
- /***********************************************
- * STEP 3.3｜新版完整角色呈現
+/***********************************************
+ * V1.7.1｜原始積木即時預覽
  *
- * Mask 仍用於自動掃描及影像擷取。
- * 不再直接將攝影機遮罩繪製到虛擬世界。
+ * 01 尚未生成的作品顯示原始積木
+ * 02 AI 生成期間保留原始積木
+ * 03 數位角色載入完成後停止重複顯示
+ * 04 不額外呼叫 AI API
  ***********************************************/
+
+if (
+
+  worldMode &&
+
+  window.MindspaceSpatialMask
+
+) {
+
+  const characterModule =
+    window.MindspaceSpatialCharacter;
+
+  const scanModule =
+    window.MindspaceSpatialScan;
+
+  const renderedCharacters =
+
+    characterModule &&
+
+    typeof characterModule.getCharacters === "function"
+
+      ? characterModule.getCharacters()
+
+      : [];
+
+  const currentCameraSession =
+
+    scanModule
+
+      ? scanModule.getStatus().cameraSession
+
+      : null;
+
+  const previewTracks = activeTracks.filter(
+    function(track) {
+
+      if (
+
+        !track.visible ||
+
+        track.state !== "detected" ||
+
+        track.alpha <= 0.1
+
+      ) {
+
+        return false;
+
+      }
+
+      const hasRenderedCharacter =
+        renderedCharacters.some(
+          function(character) {
+
+            return (
+
+              character.hasImage === true &&
+
+              character.visible !== false &&
+
+              character.linked === true &&
+
+              String(character.trackId) ===
+                String(track.id) &&
+
+              character.trackBornAt ===
+                track.bornAt &&
+
+              character.cameraSession ===
+                currentCameraSession
+
+            );
+
+          }
+        );
+
+      return !hasRenderedCharacter;
+
+    }
+  );
+
+  window.MindspaceSpatialMask.draw(
+
+    ctx,
+
+    video,
+
+    previewTracks,
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+}
       // 繪製各作品獨立光暈
 
       for (const track of activeTracks) {
