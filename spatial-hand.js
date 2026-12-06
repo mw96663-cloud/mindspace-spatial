@@ -1,6 +1,6 @@
 
 /*************************************************
- * Mindspace Spatial Hand V1.0.0
+ * Mindspace Spatial Hand V1.1.0
  *
  * STEP 2.1.1
  * MediaPipe Hand Landmarker
@@ -25,7 +25,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     DEBUG: false,
 
@@ -54,9 +54,15 @@
 
     MONITOR_INTERVAL: 200,
 
-    MAX_RESULT_AGE: 600,
+    MAX_RESULT_AGE: 1000,
 
-    MAX_ERRORS: 3
+HAND_LOST_GRACE: 650,
+
+TIP_SMOOTHING: 0.45,
+
+MAX_SMOOTH_DISTANCE: 0.08,
+
+MAX_ERRORS: 3
 
   };
 
@@ -622,7 +628,158 @@
 
   }
 
+/***********************************************
+ * 09.1｜手部辨識平滑與短暫遺失容錯
+ ***********************************************/
 
+function stabilizeHands(nextHands, now) {
+
+  // 單次沒有辨識到手部時，
+  // 短暫保留最後一次真實辨識結果。
+
+  if (!nextHands.length) {
+
+    return hands.filter(function (hand) {
+
+      return (
+
+        now - hand.detectedAt <=
+
+        CONFIG.HAND_LOST_GRACE
+
+      );
+
+    });
+
+  }
+
+  const used = new Set();
+
+  return nextHands.map(function (current) {
+
+    let previous = null;
+
+    let previousIndex = -1;
+
+    let nearestDistance = Infinity;
+
+    // 依照左右手與手腕位置配對，
+    // 避免雙手的座標互相混合。
+
+    hands.forEach(function (old, index) {
+
+      if (used.has(index)) return;
+
+      if (
+
+        now - old.detectedAt >
+
+        CONFIG.HAND_LOST_GRACE
+
+      ) return;
+
+      if (
+
+        old.handedness !== current.handedness
+
+      ) return;
+
+      const distance = Math.hypot(
+
+        old.wrist.x - current.wrist.x,
+
+        old.wrist.y - current.wrist.y
+
+      );
+
+      if (distance < nearestDistance) {
+
+        nearestDistance = distance;
+
+        previous = old;
+
+        previousIndex = index;
+
+      }
+
+    });
+
+    if (
+
+      !previous ||
+
+      nearestDistance > CONFIG.MAX_SMOOTH_DISTANCE
+
+    ) {
+
+      return current;
+
+    }
+
+    used.add(previousIndex);
+
+    const distance = Math.hypot(
+
+      current.indexTip.x - previous.indexTip.x,
+
+      current.indexTip.y - previous.indexTip.y
+
+    );
+
+    // 手指明顯移動時立即跟隨，
+    // 避免光圈拖在原本的位置。
+
+    if (distance > CONFIG.MAX_SMOOTH_DISTANCE) {
+
+      return current;
+
+    }
+
+    const factor = CONFIG.TIP_SMOOTHING;
+
+    const x =
+
+      previous.indexTip.x +
+
+      (current.indexTip.x - previous.indexTip.x) *
+
+      factor;
+
+    const y =
+
+      previous.indexTip.y +
+
+      (current.indexTip.y - previous.indexTip.y) *
+
+      factor;
+
+    const output = document.getElementById("output");
+
+    const width = output
+
+      ? output.width
+
+      : sourceVideo.videoWidth;
+
+    const height = output
+
+      ? output.height
+
+      : sourceVideo.videoHeight;
+
+    current.indexTip.x = x;
+
+    current.indexTip.y = y;
+
+    current.indexTip.pixelX = x * width;
+
+    current.indexTip.pixelY = y * height;
+
+    return current;
+
+  });
+
+}
   /***********************************************
    * 10｜準備低解析度辨識影像
    *
@@ -840,23 +997,37 @@
 
       const detectedAt = Date.now();
 
-      hands = normalizeResults(
+     const nextHands = normalizeResults(
 
-        result,
+  result,
 
-        detectedAt
+  detectedAt
 
-      );
+);
 
-      lastResultAt = detectedAt;
+// 平滑真實手部座標，
+// 容許短暫辨識中斷。
 
-      state.frameCount++;
+hands = stabilizeHands(
 
-      if (hands.length > 0) {
+  nextHands,
 
-        state.detectionCount++;
+  detectedAt
 
-      }
+);
+
+// 只有真正辨識到手部時，
+// 才更新有效辨識時間。
+
+if (nextHands.length > 0) {
+
+  lastResultAt = detectedAt;
+
+  state.detectionCount++;
+
+}
+
+state.frameCount++;
 
       state.errorCount = 0;
 
@@ -999,7 +1170,19 @@
 
       detectInterval = CONFIG.DETECT_INTERVAL;
 
-      clearHands();
+     // 單次辨識錯誤不立即清除手部資料。
+
+hands = hands.filter(function (hand) {
+
+  return (
+
+    Date.now() - hand.detectedAt <=
+
+    CONFIG.HAND_LOST_GRACE
+
+  );
+
+});
 
       frameID = requestAnimationFrame(
 
@@ -1729,7 +1912,7 @@
 
   console.info(
 
-    "[Mindspace Hand] V1.0.0 Ready",
+    "[Mindspace Hand] V1.1.0 Ready",
 
     "DEBUG:", debugEnabled
 
