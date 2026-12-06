@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Environment V1.2.0
+ * Mindspace Spatial Environment V1.2.1
  *
  * 01 真實 OpenAI 世界背景生成
  * 02 透明環境圖層
@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.2.1",
 
     MAX_LAYERS: 30,
 
@@ -405,50 +405,75 @@ elements: layers.map(item => ({
    * 07｜生成完整世界提示詞
    ***********************************************/
 
-  function buildBackgroundPrompt(job) {
+function buildBackgroundPrompt(job) {
 
-    return [
+  const previousBackground = background
 
-      "Create a complete immersive landscape",
+    ? background.description
 
-      "for a children's interactive imagination world.",
+    : "";
 
-      "Construct scenery using recognizable",
+  return [
 
-      "Plus-Plus double-cross interlocking bricks.",
+    "Create a complete immersive landscape",
 
-      "Landscape composition, edge to edge.",
+    "for a children's interactive imagination world.",
 
-      "Design for a 16:9 display crop.",
+    "Construct scenery using recognizable",
 
-      "Keep important scenery inside the central",
+    "Plus-Plus double-cross interlocking bricks.",
 
-      "safe area of the landscape.",
+    "Landscape composition, edge to edge.",
 
-      "Use a slightly elevated 2.5D tabletop perspective.",
+    "Design for a 16:9 display crop.",
 
-      "Include foreground, middle ground and distance.",
+    "Keep important scenery inside the central",
 
-      "Create soft shadows and dimensional lighting.",
+    "safe area of the landscape.",
 
-      "Leave open space for live physical brick creations.",
+    "Use a slightly elevated 2.5D tabletop perspective.",
 
-      "Do not recreate the physical main character.",
+    "Include foreground, middle ground and distance.",
 
-      "No words, interface, borders or watermark.",
+    "Create soft shadows and dimensional lighting.",
 
-      "Child's actual imagination:",
+    "Leave open space for existing independent characters and scenery.",
 
-      job.description,
+    "Do not recreate existing independent characters.",
 
-      "AI interpretation:",
+    "Do not duplicate existing independent scenery layers.",
 
-      job.imagePrompt
+    "No words, interface, borders or watermark.",
 
-    ].join("\n").slice(0, 3000);
+    previousBackground
 
-  }
+      ? "Existing background description: " +
 
+        previousBackground
+
+      : "",
+
+    previousBackground
+
+      ? "Preserve the existing background theme, composition and spatial structure unless the child explicitly requests changes."
+
+      : "",
+
+    "Existing independent scenery context:",
+
+    getPromptMemory(),
+
+    "Child's latest imagination:",
+
+    job.description,
+
+    "AI interpretation:",
+
+    job.imagePrompt
+
+  ].filter(Boolean).join("\n").slice(0, 3000);
+
+}
   /***********************************************
    * 08｜生成透明環境延伸提示詞
    ***********************************************/
@@ -655,51 +680,140 @@ elements: layers.map(item => ({
 
   async function createBackground(job) {
 
-    setStage("GENERATING_BACKGROUND", {
+  assertValid(job);
 
-      description: job.description
+  const previous = background;
 
-    });
+  setStage("GENERATING_BACKGROUND", {
 
-    const result = await generate(
+    description: job.description,
 
-      job,
+    replacing: Boolean(previous)
 
-      buildBackgroundPrompt(job),
+  });
 
-      "ENVIRONMENT"
+  /*********************************************
+   * 01｜生成期間保留原有背景
+   *********************************************/
 
-    );
+  const result = await generate(
 
-    assertValid(job);
+    job,
 
-    background = {
+    buildBackgroundPrompt(job),
 
-      id: job.id,
+    "ENVIRONMENT"
 
-      image: result.image,
+  );
 
-      description: job.description,
+  assertValid(job);
 
-      provenance: result.provenance,
+  /*********************************************
+   * 02｜確認新背景有效
+   *********************************************/
 
-      createdAt: performance.now()
+  if (
 
-    };
+    !result ||
 
-    history.push({
+    !result.image ||
 
-      id: job.id,
+    !result.image.naturalWidth ||
 
-      kind: "BACKGROUND",
+    !result.image.naturalHeight ||
 
-      description: job.description,
+    !result.provenance ||
 
-      provenance: result.provenance
+    result.provenance.verified !== true ||
 
-    });
+    result.provenance.provider !== "OpenAI"
+
+  ) {
+
+    throw new Error("新背景驗證失敗，保留原有世界");
 
   }
+
+  /*********************************************
+   * 03｜成功後才替換背景
+   *********************************************/
+
+  const nextBackground = {
+
+    id: previous
+
+      ? previous.id
+
+      : job.id,
+
+    image: result.image,
+
+    description: previous
+
+      ? clean(
+
+          previous.description +
+
+          "\n最新修改：" +
+
+          job.description,
+
+          1500
+
+        )
+
+      : job.description,
+
+    provenance: result.provenance,
+
+    revision: previous
+
+      ? (previous.revision || 1) + 1
+
+      : 1,
+
+    createdAt: previous
+
+      ? previous.createdAt
+
+      : performance.now(),
+
+    updatedAt: Date.now()
+
+  };
+
+  assertValid(job);
+
+  background = nextBackground;
+
+  /*********************************************
+   * 04｜記錄世界變化
+   *
+   * 不清除 layers。
+   * 不清除數位角色。
+   *********************************************/
+
+  history.push({
+
+    id: job.id,
+
+    targetId: background.id,
+
+    kind: previous
+
+      ? "BACKGROUND_MODIFY"
+
+      : "BACKGROUND",
+
+    description: job.description,
+
+    revision: background.revision,
+
+    provenance: result.provenance
+
+  });
+
+}
 
   /***********************************************
    * 12｜新增環境圖層
@@ -1635,9 +1749,31 @@ function enqueue(detail) {
 
       failedCount,
 
-      hasBackground: Boolean(background),
+     hasBackground: Boolean(background),
 
-      layerCount: layers.length,
+backgroundId: background
+
+  ? background.id
+
+  : null,
+
+backgroundRevision: background
+
+  ? background.revision || 1
+
+  : 0,
+
+layerCount: layers.length,
+
+layerIds: layers.map(function(item) {
+
+  return item.id;
+
+}),
+
+historyCount: history.length,
+
+worldPreserved: true,
 
       activeJob: activeJob
 
@@ -1693,13 +1829,25 @@ function enqueue(detail) {
    * 不清除已完成世界。
    ***********************************************/
 
-  function cancelPending() {
+ function cancelPending() {
 
-    generation++;
+  generation++;
 
-    queue.length = 0;
+  const cancelledJobs = queue.length;
 
-  }
+  queue.length = 0;
+
+  setStage("CANCELLED", {
+
+    cancelledJobs: cancelledJobs,
+
+    preservedBackground: Boolean(background),
+
+    preservedLayers: layers.length
+
+  });
+
+}
 
   /***********************************************
    * 20｜事件
