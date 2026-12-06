@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.3.0",
+    VERSION: "1.4.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -1909,7 +1909,31 @@ if (window.MindspaceSpatialMask) {
 
       if (worldMode) {
 
-        original.drawWorld(time);
+        /***********************************************
+ * STEP 2.5｜OpenAI 世界背景
+ ***********************************************/
+
+const environmentDrawn =
+
+  window.MindspaceSpatialEnvironment &&
+
+  window.MindspaceSpatialEnvironment.draw(
+
+    ctx,
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+if (!environmentDrawn) {
+
+  original.drawWorld(time);
+
+}
 
       } else if (video.readyState >= 2) {
 
