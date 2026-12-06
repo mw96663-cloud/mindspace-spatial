@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Character AI V1.1.0
+ * Mindspace Spatial Character AI V1.2.0
  *
  * STEP 3.2
  *
@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_QUEUE: 15,
 
@@ -558,19 +558,37 @@
 
     });
 
-    const description = [
+   const description = [
 
-      job.description,
+  previous
 
-      job.style,
+    ? "Preserve the existing character and all its established visual features unless the child explicitly requests a change."
+
+    : "Preserve the original physical Plus-Plus creation, its colors, silhouette, proportions and arrangement.",
+
+  previous && previous.description
+
+    ? "Previous creation context: " +
+
+      previous.description.slice(-1000)
+
+    : "",
+
+  "Current child request: " +
+
+    job.description,
+
+  job.style,
+
+  job.imagePrompt
+
+    ? "Additional visual guidance: " +
 
       job.imagePrompt
 
-        ? "Additional visual guidance: " + job.imagePrompt
+    : ""
 
-        : ""
-
-    ].filter(Boolean).join("\n").slice(0, 3000);
+].filter(Boolean).join("\n").slice(0, 3000);
 
     const result = await ai.editCharacterImage({
 
@@ -590,11 +608,7 @@
 
       prompt: description,
 
-      anchor: previous
-
-        ? null
-
-        : job.anchor,
+     anchor: job.anchor || null,
 
       isRevision: Boolean(previous)
 
@@ -634,7 +648,13 @@
 
         : { ...scan.position },
 
-      description: job.description,
+     description: [
+
+  previous ? previous.description : "",
+
+  job.description
+
+].filter(Boolean).join("\n").slice(-2000),
 
       image: result.image,
 
@@ -806,144 +826,226 @@
    * 11｜接收兒童創作需求
    ***********************************************/
 
-  function enqueue(request = {}) {
+ function enqueue(request = {}) {
 
-    if (!authorized()) {
+  if (!authorized()) {
 
-      throw new Error("請重新登入管理員");
+    throw new Error("請重新登入管理員");
+
+  }
+
+  const description = clean(request.description);
+
+  if (!description) {
+
+    throw new Error("缺少兒童創作描述");
+
+  }
+
+  if (queue.length >= CONFIG.MAX_QUEUE) {
+
+    throw new Error("角色生成佇列已滿");
+
+  }
+
+  const requestId = clean(
+
+    request.requestId || crypto.randomUUID(),
+
+    200
+
+  );
+
+  if (acceptedRequests.has(requestId)) {
+
+    return null;
+
+  }
+
+  /***********************************************
+   * 01｜確認數位角色身分
+   ***********************************************/
+
+  const characterId = request.characterId
+
+    ? String(request.characterId)
+
+    : null;
+
+  const previous = characterId
+
+    ? characters.get(characterId)
+
+    : null;
+
+  if (characterId && !previous) {
+
+    throw new Error("找不到指定的數位角色");
+
+  }
+
+  /***********************************************
+   * 02｜區分首次創作與持續修改
+   ***********************************************/
+
+  let scan;
+
+  if (previous) {
+
+    // 已生成角色不再依賴目前攝影機畫面。
+    // 即使實體積木已移除，也能持續創作。
+
+    scan = {
+
+      id: previous.scanId,
+
+      identity: previous.identity,
+
+      roleId: previous.roleId,
+
+      trackId: previous.trackId,
+
+      trackBornAt: previous.trackBornAt,
+
+      cameraSession: previous.cameraSession,
+
+      position: { ...previous.position },
+
+      rawImage: previous.image,
+
+      maskedImage: null
+
+    };
+
+  } else {
+
+    // 新角色仍然必須來自真實實體作品。
+
+    scan = findScan(request);
+
+    if (
+
+      request.identity &&
+
+      request.identity !== scan.identity
+
+    ) {
+
+      throw new Error("作品掃描身分已改變");
 
     }
 
-    const description = clean(request.description);
+  }
 
-    if (!description) {
+  /***********************************************
+   * 03｜防止首次生成重複
+   ***********************************************/
 
-      throw new Error("缺少兒童創作描述");
+  if (request.initialOnly === true) {
 
-    }
-
-    if (queue.length >= CONFIG.MAX_QUEUE) {
-
-      throw new Error("角色生成佇列已滿");
-
-    }
-
-    const requestId = clean(
-
-      request.requestId || crypto.randomUUID(),
-
-      200
-
-    );
-
-    if (acceptedRequests.has(requestId)) {
+    if (findCharacter(scan.identity)) {
 
       return null;
 
     }
 
-  const scan = findScan(request);
+    const alreadyGenerating = Boolean(
 
-/***********************************************
- * STEP 3.5.1｜首次角色生成防重複
- ***********************************************/
+      activeJob &&
 
-if (request.initialOnly === true) {
+      activeJob.scan &&
 
-  const existing = findCharacter(scan.identity);
+      activeJob.scan.identity === scan.identity
 
-  if (existing) {
-
-    console.info(
-      "[Mindspace Character AI] 已有完整角色，不重複生成",
-      existing.id
     );
 
-    return null;
+    const alreadyQueued = queue.some(
+
+      function(item) {
+
+        return Boolean(
+
+          item.scan &&
+
+          item.scan.identity === scan.identity
+
+        );
+
+      }
+
+    );
+
+    if (alreadyGenerating || alreadyQueued) {
+
+      return null;
+
+    }
 
   }
 
-  const alreadyGenerating = Boolean(
+  /***********************************************
+   * 04｜保留獨立生成工作
+   ***********************************************/
 
-    activeJob &&
+  const job = {
 
-    activeJob.scan &&
+    id: requestId,
 
-    activeJob.scan.identity === scan.identity
+    generation: generation,
 
-  );
+    characterId: characterId,
 
-  const alreadyQueued = queue.some(function(item) {
+    scan: scan,
 
-    return (
+    description: description,
 
-      item.scan &&
+    style: clean(request.style, 300),
 
-      item.scan.identity === scan.identity
+    imagePrompt: clean(
 
-    );
+      request.imagePrompt,
+
+      1500
+
+    ),
+
+    anchor: request.anchor
+
+      ? {
+
+          u: request.anchor.u,
+
+          v: request.anchor.v
+
+        }
+
+      : null,
+
+    createdAt: Date.now()
+
+  };
+
+  acceptedRequests.add(requestId);
+
+  queue.push(job);
+
+  setStage("QUEUED", {
+
+    jobId: job.id,
+
+    scanId: scan.id,
+
+    characterId: characterId,
+
+    identity: scan.identity
 
   });
 
-  if (alreadyGenerating || alreadyQueued) {
+  processQueue();
 
-    console.info(
-      "[Mindspace Character AI] 此作品已在生成佇列"
-    );
-
-    return null;
-
-  }
+  return job.id;
 
 }
-
-const job = {
-
-      id: requestId,
-
-      generation: generation,
-
-      scan: scan,
-
-      description: description,
-
-      style: clean(request.style, 300),
-
-      imagePrompt: clean(request.imagePrompt, 1500),
-
-      anchor: request.anchor
-
-        ? {
-
-            u: request.anchor.u,
-
-            v: request.anchor.v
-
-          }
-
-        : null,
-
-      createdAt: Date.now()
-
-    };
-
-    acceptedRequests.add(requestId);
-
-    queue.push(job);
-
-    setStage("QUEUED", {
-
-      jobId: job.id,
-
-      scanId: scan.id
-
-    });
-
-    processQueue();
-
-    return job.id;
-
-  }
 
   /***********************************************
    * 12｜取得角色資料
