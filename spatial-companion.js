@@ -1515,7 +1515,7 @@ state.busy ||
 if (
   pending &&
   pending.type === "ANCHOR" &&
-  /^(這裡|這邊|這個地方|就是這裡|就是這邊|在這裡|在這邊|長在這裡|長在這邊|放在這裡|放在這邊|這個位置)$/
+  /^(這裡|這邊|這個地方|就是這裡|就是這邊|是這裡|是這邊|在這裡|在這邊|長在這裡|長在這邊|放在這裡|放在這邊|這個位置|就是這個位置|對就是這裡|對就是這邊|這裡就好|這邊就好)$/
     .test(normalized)
 ) {
 
@@ -1565,20 +1565,13 @@ if (
 
   }
 
-  // 重新開始定位等待，
-  // 不沿用上一次失敗的定位紀錄。
+ // 保留原本的創作需求與定位請求。
+// 確認失敗時，不重置掃描紀錄。
 
-  state.pending.createdAt = Date.now();
-
-  emit(
-    "mindspace:companion-anchor-request",
-    clone(state.pending)
-  );
-
-  return reply(
-    "我還沒看清楚，你可以再指一次給我看嗎？",
-    "local"
-  );
+return reply(
+  "我記得你想加的造型喔！你可以再指一下想放的位置。",
+  "local"
+);
 
 }
 
