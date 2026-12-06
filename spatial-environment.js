@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Environment V1.1.0
+ * Mindspace Spatial Environment V1.2.0
  *
  * 01 真實 OpenAI 世界背景生成
  * 02 透明環境圖層
@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_LAYERS: 30,
 
@@ -892,7 +892,242 @@ elements: layers.map(item => ({
   /***********************************************
    * 13｜非同步生成佇列
    ***********************************************/
+/***********************************************
+ * V1.2.0｜既有環境物件操作
+ ***********************************************/
 
+async function updateExistingLayer(job) {
+
+  assertValid(job);
+
+  const target = layers.find(function(item) {
+
+    return String(item.id) === String(job.targetId);
+
+  });
+
+  if (!target) {
+
+    throw new Error("找不到指定的環境物件");
+
+  }
+
+  const layout =
+    window.MindspaceSpatialEnvironmentLayout;
+
+  if (!layout) {
+
+    throw new Error("智慧場景配置模組尚未載入");
+
+  }
+
+  setStage("ANALYZING_WORLD", {
+
+    operation: job.operation,
+
+    targetId: target.id,
+
+    description: job.description
+
+  });
+
+  const plan = await layout.analyze(
+
+    job,
+
+    function() {
+
+      assertValid(job);
+
+    }
+
+  );
+
+  assertValid(job);
+
+  if (
+
+    !plan ||
+
+    !plan.placement ||
+
+    !plan.provenance ||
+
+    plan.provenance.verified !== true ||
+
+    plan.provenance.provider !== "OpenAI"
+
+  ) {
+
+    throw new Error("未取得真實 AI 場景配置");
+
+  }
+
+  const placement = {
+
+    ...target.placement
+
+  };
+
+  /*********************************************
+   * 01｜移動既有物件
+   *********************************************/
+
+  if (job.operation === "MOVE") {
+
+    placement.x = plan.placement.x;
+
+    placement.y = plan.placement.y;
+
+    placement.width = plan.placement.width;
+
+    placement.depth = plan.placement.depth;
+
+    target.placement = placement;
+
+    target.x = placement.x;
+
+    target.y = placement.y;
+
+    target.width = placement.width;
+
+    target.depth = placement.depth;
+
+  }
+
+  /*********************************************
+   * 02｜縮放既有物件
+   *********************************************/
+
+  else if (job.operation === "RESIZE") {
+
+    placement.width = plan.placement.width;
+
+    target.placement = placement;
+
+    target.width = placement.width;
+
+  }
+
+  /*********************************************
+   * 03｜修改既有物件外觀
+   *********************************************/
+
+  else if (job.operation === "MODIFY") {
+
+    setStage("MODIFYING_LAYER", {
+
+      targetId: target.id,
+
+      description: job.description
+
+    });
+
+    const prompt = [
+
+      "Generate an isolated Plus-Plus scenery asset.",
+
+      "Use a genuinely transparent background.",
+
+      "Preserve all original features not requested to change.",
+
+      "Original scenery description:",
+
+      target.description,
+
+      "Child's requested modification:",
+
+      job.description,
+
+      "OpenAI visual scene analysis:",
+
+      plan.imagePrompt,
+
+      "Match the existing world style and perspective.",
+
+      "Do not generate unrelated scenery or characters."
+
+    ].join("\n").slice(0, 3000);
+
+    const result = await generate(
+
+      job,
+
+      prompt,
+
+      "CREATURE"
+
+    );
+
+    assertValid(job);
+
+    if (!hasTransparency(result.image)) {
+
+      throw new Error(
+
+        "修改後的環境圖片沒有有效透明背景"
+
+      );
+
+    }
+
+    const croppedImage =
+
+      layout.cropTransparentImage(
+
+        result.image
+
+      );
+
+    assertValid(job);
+
+    // 保留原本 ID、位置、大小及深度。
+
+    target.image = croppedImage;
+
+    target.description = clean(
+
+      target.description +
+
+      "\n最新修改：" +
+
+      job.description,
+
+      500
+
+    );
+
+    target.provenance = result.provenance;
+
+  }
+
+  else {
+
+    throw new Error("不支援的環境修改操作");
+
+  }
+
+  target.layoutProvenance = plan.provenance;
+
+  target.reasoning = plan.reasoning;
+
+  target.updatedAt = Date.now();
+
+  history.push({
+
+    id: job.id,
+
+    targetId: target.id,
+
+    kind: job.operation,
+
+    description: job.description,
+
+    layoutProvenance: plan.provenance
+
+  });
+
+}
   async function processQueue() {
 
     if (running) return;
@@ -911,15 +1146,47 @@ elements: layers.map(item => ({
 
           assertValid(job);
 
-          if (!background) {
+          /*********************************************
+ * V1.2.0｜環境操作分流
+ *********************************************/
 
-            await createBackground(job);
+if (job.operation === "BACKGROUND") {
 
-          } else {
+  await createBackground(job);
 
-            await createLayer(job);
+}
 
-          }
+else if (job.operation === "ADD") {
+
+  if (!background) {
+
+    await createBackground(job);
+
+  } else {
+
+    await createLayer(job);
+
+  }
+
+}
+
+else if (
+
+  ["MOVE", "RESIZE", "MODIFY"]
+
+    .includes(job.operation)
+
+) {
+
+  await updateExistingLayer(job);
+
+}
+
+else {
+
+  throw new Error("未知的環境操作");
+
+}
 
           assertValid(job);
 
@@ -1003,113 +1270,217 @@ elements: layers.map(item => ({
    * 14｜接收真實 AI 語意結果
    ***********************************************/
 
-  function enqueue(detail) {
+function enqueue(detail) {
 
-    if (!authorized()) return false;
+  if (!authorized()) return false;
 
-    const command = detail && detail.command;
+  const command = detail && detail.command;
 
-    if (
+  if (
 
-      !command ||
+    !command ||
 
-      command.intent !== "ENVIRONMENT" ||
+    command.intent !== "ENVIRONMENT" ||
 
-      command.needsImage !== true ||
+    detail.provider !== "OpenAI" ||
 
-      detail.provider !== "OpenAI" ||
+    !detail.responseId ||
 
-      !detail.responseId ||
+    !detail.requestId
 
-      !detail.requestId
+  ) {
 
-    ) {
-
-      return false;
-
-    }
-
-    const requestKey = String(detail.responseId);
-
-    if (acceptedRequests.has(requestKey)) {
-
-      return false;
-
-    }
-
-    const description = clean(
-
-      command.description ||
-
-      (
-
-        command.environment &&
-
-        command.environment.description
-
-      ) ||
-
-      command.imagePrompt
-
-    );
-
-    const imagePrompt = clean(
-
-      command.imagePrompt,
-
-      1500
-
-    );
-
-    if (!description || !imagePrompt) {
-
-      return false;
-
-    }
-
-    if (queue.length >= CONFIG.MAX_QUEUE) {
-
-      return false;
-
-    }
-
-    acceptedRequests.add(requestKey);
-
-    queue.push({
-
-      id: crypto.randomUUID(),
-
-      generation,
-
-      description,
-
-      imagePrompt,
-
-      placement: command.environment
-
-        ? command.environment.placement
-
-        : null,
-
-      roleId: detail.roleId || null,
-
-      responseId: detail.responseId,
-
-      requestId: detail.requestId
-
-    });
-
-    setStage("QUEUED", {
-
-      description
-
-    });
-
-    processQueue();
-
-    return true;
+    return false;
 
   }
+
+  const environment = command.environment || {};
+
+  const operation = String(
+
+    environment.operation || ""
+
+  ).trim().toUpperCase();
+
+  const targetId = String(
+
+    environment.targetId || ""
+
+  ).trim();
+
+  /*********************************************
+   * 01｜驗證操作類型
+   *********************************************/
+
+  if (
+
+    ![
+
+      "ADD",
+
+      "MOVE",
+
+      "RESIZE",
+
+      "MODIFY",
+
+      "BACKGROUND"
+
+    ].includes(operation)
+
+  ) {
+
+    return false;
+
+  }
+
+  /*********************************************
+   * 02｜驗證指定物件
+   *********************************************/
+
+  if (
+
+    ["MOVE", "RESIZE", "MODIFY"]
+
+      .includes(operation)
+
+  ) {
+
+    const exists = layers.some(function(item) {
+
+      return String(item.id) === targetId;
+
+    });
+
+    if (!targetId || !exists) {
+
+      return false;
+
+    }
+
+  }
+
+  /*********************************************
+   * 03｜區分圖片生成需求
+   *********************************************/
+
+  const requiresImage = [
+
+    "ADD",
+
+    "MODIFY",
+
+    "BACKGROUND"
+
+  ].includes(operation);
+
+  if (
+
+    requiresImage &&
+
+    command.needsImage !== true
+
+  ) {
+
+    return false;
+
+  }
+
+  const description = clean(
+
+    command.description ||
+
+    environment.description ||
+
+    command.imagePrompt
+
+  );
+
+  const imagePrompt = clean(
+
+    command.imagePrompt,
+
+    1500
+
+  );
+
+  if (!description) {
+
+    return false;
+
+  }
+
+  if (requiresImage && !imagePrompt) {
+
+    return false;
+
+  }
+
+  /*********************************************
+   * 04｜避免重複執行
+   *********************************************/
+
+  const requestKey = String(detail.responseId);
+
+  if (acceptedRequests.has(requestKey)) {
+
+    return false;
+
+  }
+
+  if (queue.length >= CONFIG.MAX_QUEUE) {
+
+    return false;
+
+  }
+
+  acceptedRequests.add(requestKey);
+
+  /*********************************************
+   * 05｜加入環境操作佇列
+   *********************************************/
+
+  queue.push({
+
+    id: crypto.randomUUID(),
+
+    generation,
+
+    operation,
+
+    targetId,
+
+    requiresImage,
+
+    description,
+
+    imagePrompt,
+
+    placement: environment.placement || null,
+
+    roleId: detail.roleId || null,
+
+    responseId: detail.responseId,
+
+    requestId: detail.requestId
+
+  });
+
+  setStage("QUEUED", {
+
+    operation,
+
+    targetId,
+
+    description
+
+  });
+
+  processQueue();
+
+  return true;
+
+}
 
   /***********************************************
    * 15｜全畫布背景繪製
