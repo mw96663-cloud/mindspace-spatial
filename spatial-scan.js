@@ -1353,8 +1353,16 @@ function requestRescan(scanId) {
 
   getScanForCurrentTrack,
 
-  requestRescan,
+   requestRescan,
 
   getStatus
 
 };
+
+console.log(
+  "[Mindspace Scan] V" +
+  CONFIG.VERSION +
+  " Ready"
+);
+
+})();
