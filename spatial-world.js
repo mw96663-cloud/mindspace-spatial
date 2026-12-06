@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -1810,7 +1810,11 @@
     cameraStarting = false;
 
        Tracker.stop();
+if (window.MindspaceSpatialMask) {
 
+  window.MindspaceSpatialMask.reset();
+
+}
     original.stopCamera();
 
     if (window.MindspaceSpatialAttachment) {
@@ -1955,7 +1959,35 @@
 
       updateSpatialCreatures(dt, time);
 
+     /***********************************************
+ * STEP 2.4｜即時實體積木輪廓遮罩
+ ***********************************************/
 
+if (
+
+  worldMode &&
+
+  window.MindspaceSpatialMask
+
+) {
+
+  window.MindspaceSpatialMask.draw(
+
+    ctx,
+
+    video,
+
+    activeTracks,
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+}
       // 繪製各作品獨立光暈
 
       for (const track of activeTracks) {
