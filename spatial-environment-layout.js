@@ -346,51 +346,117 @@
 
       const image = captureWorld();
 
-      const context = {
+     const operation = String(
+
+  job.operation || "ADD"
+
+).toUpperCase();
+
+const targetId = String(
+
+  job.targetId || ""
+
+);
+
+const target = memory.elements.find(
+
+  function(item) {
+
+    return String(item.id) === targetId;
+
+  }
+
+);
+
+if (
+
+  ["MOVE", "RESIZE", "MODIFY"].includes(operation) &&
+
+  !target
+
+) {
+
+  throw new Error("找不到指定的環境物件");
+
+}
+
+const context = {
+
+  operation: operation,
+
+  targetId: targetId,
+
+  target: target
+
+    ? {
+
+        id: target.id,
 
         description: String(
 
-          job.description || ""
+          target.description || ""
 
-        ).slice(0, 500),
+        ).slice(0, 200),
 
-        imagePrompt: String(
+        x: target.x,
 
-          job.imagePrompt || ""
+        y: target.y,
 
-        ).slice(0, 1000),
+        width: target.width,
 
-        worldMemory: {
+        depth: target.depth
 
-          background: String(
+      }
 
-            memory.background || ""
+    : null,
 
-          ).slice(0, 400),
+  description: String(
 
-          elements: memory.elements
+    job.description || ""
 
-            .slice(-12)
+  ).slice(0, 500),
 
-            .map(item => ({
+  imagePrompt: String(
 
-              description: String(
+    job.imagePrompt || ""
 
-                item.description || ""
+  ).slice(0, 1000),
 
-              ).slice(0, 100),
+  worldMemory: {
 
-              x: item.x,
+    background: String(
 
-              y: item.y,
+      memory.background || ""
 
-              width: item.width
+    ).slice(0, 400),
 
-            }))
+    elements: memory.elements
 
-        }
+      .slice(-12)
 
-      };
+      .map(item => ({
+
+        id: item.id,
+
+        description: String(
+
+          item.description || ""
+
+        ).slice(0, 100),
+
+        x: item.x,
+
+        y: item.y,
+
+        width: item.width,
+
+        depth: item.depth
+
+      }))
+
+  }
+
+};
 
       const result =
 
