@@ -169,18 +169,21 @@
         ? background.description
 
         : "",
+elements: layers.map(item => ({
 
-      elements: layers.map(item => ({
+  id: item.id,
 
-        description: item.description,
+  description: item.description,
 
-        x: item.x,
+  x: item.x,
 
-        y: item.y,
+  y: item.y,
 
-        width: item.width
+  width: item.width,
 
-      })),
+  depth: item.depth
+
+})),
 
       recentHistory: history
 
