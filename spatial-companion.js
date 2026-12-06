@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.9.2
+ * Mindspace Spatial Companion V1.9.3
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.9.2",
+    VERSION: "1.9.3",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -262,28 +262,72 @@ function resolveNamedCharacter(text) {
 
   const value = compactText(text);
 
+  // 命名指令不是選取舊角色的指令。
+
+  if (
+
+    /^(我想叫它|我想叫牠|它的名字叫|牠的名字叫|它叫做|牠叫做|它叫|牠叫|叫做|叫)/
+
+      .test(value)
+
+  ) {
+
+    return false;
+
+  }
+
+  if (
+
+    state.pending &&
+
+    state.pending.type === "NAME"
+
+  ) {
+
+    return false;
+
+  }
+
   const matches = Array.from(
+
     state.roles.values()
+
   ).filter(function(role) {
 
-    return (
+    return Boolean(
 
       role.name &&
+
       role.characterId &&
-      value.includes(compactText(role.name))
+
+      getDigitalCharacterForRole(role) &&
+
+      value.includes(
+
+        compactText(role.name)
+
+      )
 
     );
 
   });
 
-  if (matches.length !== 1) {
+  if (matches.length > 1) {
+
+    return "AMBIGUOUS";
+
+  }
+
+  if (matches.length === 0) {
 
     return false;
 
   }
 
   return selectDigitalCharacter(
+
     matches[0].characterId
+
   );
 
 }
@@ -1706,12 +1750,27 @@ function getLatestVision() {
 
 }
 
-  function buildContext(extra) {
+ function buildContext(extra) {
 
     const role = getActiveRole();
 
-    const context = {
+    const digitalCharacter =
 
+      getDigitalCharacterForRole(role);
+
+    const digitalCharacterFree =
+
+      digitalCharacter
+
+        ? isDigitalCharacterFree(
+
+            digitalCharacter.id
+
+          )
+
+        : false;
+
+    const context = {
       mode: "proactive-companion",
 worldMemory: window.MindspaceSpatialEnvironment
 
@@ -1762,11 +1821,45 @@ worldMemory: window.MindspaceSpatialEnvironment
     },
       activeRoleId: state.activeRoleId,
 
-      activeRole: role ? {
+     activeRole: role ? {
+
         id: role.id,
+
         name: role.name,
+
         kind: role.kind,
+
         description: role.description,
+
+        characterId:
+
+          digitalCharacter
+
+            ? digitalCharacter.id
+
+            : null,
+
+        digitalCreated:
+
+          Boolean(digitalCharacter),
+
+        digitalFree:
+
+          digitalCharacterFree,
+
+        visualDescription:
+
+          cleanText(
+
+            role.visualDescription ||
+
+            role.description
+
+          ).slice(-200),
+
+        characterRevision:
+
+          role.characterRevision || 0,
         progress: clone(role.progress),
         guidance: {
           lastTopic: role.guidance.lastTopic,
@@ -1838,7 +1931,21 @@ visualObservation: getLatestVision(),
 
 "兒童要求增加翅膀、眼睛、尾巴或其他實體造型時，應回傳 ATTACHMENT 意圖，由系統負責確認位置",
 
-"不得僅用口頭回覆代替實際定位或圖片生成"
+"不得僅用口頭回覆代替實際定位或圖片生成",
+
+"activeRole.digitalFree 為 true 時，代表數位角色已經獨立存在於虛擬世界",
+
+"已解綁的數位角色不需要重新出現在攝影機畫面中",
+
+"兒童要求修改已解綁角色的造型、顏色或外觀時，應回傳 CHARACTER 或 ATTACHMENT 創作意圖",
+
+"修改角色外觀時 needsImage 必須為 true",
+
+"必須保留角色原有造型與特徵，除非兒童明確要求移除或改變",
+
+"只修改目前指定的角色，不得將其他角色的造型或記憶混入",
+
+"已解綁角色的造型位置可以依照兒童描述及角色原有結構決定，不要求實體手指定位"
       ]
     };
 
@@ -2734,7 +2841,26 @@ return reply(
  ***********************************************/
 
 const namedCharacterSelected =
+
   resolveNamedCharacter(text);
+
+if (
+
+  namedCharacterSelected === "AMBIGUOUS"
+
+) {
+
+  addHistory("child", text, "speech");
+
+  return reply(
+
+    "你想先修改哪一個角色呢？可以點一下它，再告訴我你的想法喔！",
+
+    "local"
+
+  );
+
+}
 
 if (!namedCharacterSelected) {
 
