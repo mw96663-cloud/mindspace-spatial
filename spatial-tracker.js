@@ -14,7 +14,7 @@
 
    const CONFIG = {
 
-  VERSION: "3.5.0",
+  VERSION: "3.6.0",
 
   MODEL_VERSION: 3,
 
@@ -105,7 +105,21 @@
   let timer = null;
 
   let tracks = new Map();
+/***********************************************
+ * V3.6｜獨立作品身分編號
+ ***********************************************/
 
+let nextPublicTrackId = 1;
+
+function allocatePublicTrackId() {
+
+  const id = nextPublicTrackId;
+
+  nextPublicTrackId++;
+
+  return id;
+
+}
   let callbacks = {};
 
   let lastUpdate = 0;
@@ -507,11 +521,13 @@ if (data.diagnostics) {
 
         track = {
 
-          id: item.id,
+  id: allocatePublicTrackId(),
 
-          x: item.x,
+  workerId: item.id,
 
-          y: item.y,
+  x: item.x,
+
+  y: item.y,
 
           targetX: item.x,
 
@@ -550,12 +566,15 @@ if (data.diagnostics) {
 
         tracks.set(item.id, track);
 
-        notify("onEnter", {
+       notify("onEnter", {
 
-          id: track.id,
+  id: track.id,
 
-          x: track.x,
+  workerId: track.workerId,
 
+  bornAt: track.bornAt,
+
+  x: track.x,
           y: track.y,
 
           width: track.width,
@@ -647,7 +666,7 @@ if (item.state === "detected") {
 
       if (
 
-        !incomingIds.has(track.id) &&
+        !incomingIds.has(track.workerId) &&
 
         !track.removedAt
 
@@ -1630,17 +1649,21 @@ function update(now = performance.now()) {
 
         tracks.delete(id);
 
-        notify("onExit", {
+notify("onExit", {
 
-          id,
+  id: track.id,
 
-          x: track.x,
+  workerId: track.workerId,
 
-          y: track.y
+  bornAt: track.bornAt,
 
-        });
+  x: track.x,
 
-        continue;
+  y: track.y
+
+});
+
+continue;
 
       }
 
@@ -1958,9 +1981,11 @@ retryNotBefore = 0;
 
     return Array.from(tracks.values()).map(track => ({
 
-      id: track.id,
+     id: track.id,
 
-      x: track.x,
+workerId: track.workerId,
+
+x: track.x,
 
       y: track.y,
 
@@ -2276,10 +2301,12 @@ latency,
 
   };
 
-  console.log(
+ console.log(
 
-    "Mindspace Spatial Tracker V3.5.0 Ready"
+  "Mindspace Spatial Tracker V" +
+  CONFIG.VERSION +
+  " Ready"
 
-  );
+);
 
 })();
