@@ -564,11 +564,11 @@ OPENAI_VISION_TIMEOUT: 90000,
   ? CONFIG.OPENAI_IMAGE_TIMEOUT
 
   : (
+action === "observeVision" ||
 
-      action === "observeVision" ||
+action === "analyzeAttachment" ||
 
-      action === "analyzeAttachment"
-
+action === "analyzeEnvironment"
     )
 
     ? CONFIG.OPENAI_VISION_TIMEOUT
@@ -2273,6 +2273,115 @@ async function analyzeAttachment(
   return output;
 
 }
+/*************************************************
+ * STEP 2.6｜OpenAI 真實世界場景分析
+ *************************************************/
+
+async function analyzeEnvironment(
+
+  image,
+
+  context = {}
+
+) {
+
+  if (!isAuthorized()) {
+
+    throw new Error("請先登入管理員");
+
+  }
+
+  if (
+
+    typeof image !== "string" ||
+
+    image.length > 1500000 ||
+
+    !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)
+
+  ) {
+
+    throw new Error("世界影像格式錯誤");
+
+  }
+
+  const contextJSON = JSON.stringify(context);
+
+  if (contextJSON.length > 6000) {
+
+    throw new Error("世界分析資料過長");
+
+  }
+
+  const result = await requestImagination(
+
+    "analyzeEnvironment",
+
+    {
+
+      image: image,
+
+      context: JSON.parse(contextJSON)
+
+    },
+
+    "vision"
+
+  );
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.type !== "ENVIRONMENT_LAYOUT" ||
+
+    !result.responseId ||
+
+    !result.requestId ||
+
+    !result.placement ||
+
+    typeof result.imagePrompt !== "string" ||
+
+    !result.imagePrompt.trim()
+
+  ) {
+
+    throw new Error(
+
+      "沒有取得可驗證的 OpenAI 世界配置"
+
+    );
+
+  }
+
+  emit(
+
+    "mindspace:environment-layout-ready",
+
+    {
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      placement: result.placement,
+
+      reasoning: result.reasoning
+
+    }
+
+  );
+
+  return result;
+
+}
 async function observeVision(
   image,
   context = {}
@@ -3156,6 +3265,7 @@ generateImage: generateImage,
 
 analyzeAttachment: analyzeAttachment,
 
+analyzeEnvironment: analyzeEnvironment,
 observeVision: observeVision,
 
 testVision: testVision,
