@@ -1004,25 +1004,46 @@ function getCurrentIdentity(trackId) {
 
   const tracker = getTracker();
 
-  if (!tracker || !sourceStream) {
+  if (
+
+    !enabled ||
+
+    !tracker ||
+
+    !sourceStream ||
+
+    !tracker.getStatus().running ||
+
+    sourceWidth <= 0 ||
+
+    sourceHeight <= 0 ||
+
+    performance.now() - lastWorkerAt >
+      CONFIG.MAX_TRACK_AGE
+
+  ) {
 
     return null;
 
   }
 
-  const track = tracker.getTracks().find(
-    function(item) {
+  const track = tracker.getPixelTracks(
 
-      return (
+    sourceWidth,
 
-        String(item.id) === String(trackId) &&
+    sourceHeight
 
-        validTrack(item)
+  ).find(function(item) {
 
-      );
+    return (
 
-    }
-  );
+      String(item.id) === String(trackId) &&
+
+      validTrack(item)
+
+    );
+
+  });
 
   if (!track) {
 
@@ -1045,7 +1066,6 @@ function getCurrentIdentity(trackId) {
   };
 
 }
-
 
 /***********************************************
  * 取得目前實體作品對應的掃描圖片
