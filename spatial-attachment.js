@@ -23,31 +23,43 @@
 
   if (window.MindspaceSpatialAttachment) return;
 
-  const CONFIG = {
+ const CONFIG = {
 
-    VERSION: "2.0.0",
+  VERSION: "2.1.0",
 
-    MIN_CONFIDENCE: 0.45,
+  MIN_CONFIDENCE: 0.45,
 
-    MIN_ALPHA: 0.75,
+  MIN_ALPHA: 0.75,
 
-    MAX_FRAME_AGE: 1000,
+  MAX_FRAME_AGE: 1000,
 
-    MAX_ATTACHMENTS: 100,
+  // 已附著造型的追蹤容錯
 
-    DEFAULT_SCALE: 0.85,
+  FOLLOW_MIN_CONFIDENCE: 0.25,
 
-    MIN_SCALE: 0.1,
+  FOLLOW_MIN_ALPHA: 0.20,
 
-    MAX_SCALE: 3,
+  TRACK_LOST_GRACE: 1000,
 
-    MIN_SIZE: 12,
+  POSITION_SMOOTHING: 0.75,
 
-    MAX_SIZE_RATIO: 0.9,
+  SCALE_SMOOTHING: 0.55,
 
-    IMAGE_TIMEOUT: 15000
+  MAX_ATTACHMENTS: 100,
 
-  };
+  DEFAULT_SCALE: 0.85,
+
+  MIN_SCALE: 0.1,
+
+  MAX_SCALE: 3,
+
+  MIN_SIZE: 12,
+
+  MAX_SIZE_RATIO: 0.9,
+
+  IMAGE_TIMEOUT: 15000
+
+};
 
   const attachments = new Map();
 
@@ -693,11 +705,19 @@
 
         status: "waiting-ai",
 
-        visible: false,
+      visible: false,
 
-        lastPosition: null,
+lastPosition: null,
 
-        error: "",
+lastValidTrack: null,
+
+lastValidAt: 0,
+
+trackingMode: "WAITING",
+
+renderAlpha: 1,
+
+error: "",
 
         createdAt: Date.now()
 
@@ -871,7 +891,239 @@
 
   }
 
+/***********************************************
+ * 08.1｜穩定跟隨與短暫追蹤容錯
+ ***********************************************/
 
+function validFollowTrack(track) {
+
+  return Boolean(
+
+    track &&
+
+    track.visible === true &&
+
+    track.state === "detected" &&
+
+    track.confidence >=
+      CONFIG.FOLLOW_MIN_CONFIDENCE &&
+
+    track.alpha >=
+      CONFIG.FOLLOW_MIN_ALPHA &&
+
+    Number.isFinite(track.x) &&
+
+    Number.isFinite(track.y) &&
+
+    Number.isFinite(track.width) &&
+
+    Number.isFinite(track.height) &&
+
+    track.width > 0 &&
+
+    track.height > 0
+
+  );
+
+}
+
+
+function clearFollowMemory(item) {
+
+  item.lastPosition = null;
+
+  item.lastValidTrack = null;
+
+  item.lastValidAt = 0;
+
+  item.trackingMode = "HIDDEN";
+
+  item.renderAlpha = 1;
+
+}
+
+
+function smoothFollowTrack(item, track, W, H) {
+
+  const previous = item.lastValidTrack;
+
+  const current = Object.assign({}, track);
+
+  if (!previous) {
+
+    return current;
+
+  }
+
+  const movement = Math.hypot(
+
+    current.x - previous.x,
+
+    current.y - previous.y
+
+  );
+
+  const positionFactor =
+
+    movement > Math.min(W, H) * 0.06
+
+      ? 1
+
+      : CONFIG.POSITION_SMOOTHING;
+
+  const scaleFactor = CONFIG.SCALE_SMOOTHING;
+
+  current.x =
+
+    previous.x +
+
+    (current.x - previous.x) *
+
+    positionFactor;
+
+  current.y =
+
+    previous.y +
+
+    (current.y - previous.y) *
+
+    positionFactor;
+
+  current.width =
+
+    previous.width +
+
+    (current.width - previous.width) *
+
+    scaleFactor;
+
+  current.height =
+
+    previous.height +
+
+    (current.height - previous.height) *
+
+    scaleFactor;
+
+  return current;
+
+}
+
+
+function resolveFollowTrack(
+
+  item,
+
+  pixelTracks,
+
+  fresh,
+
+  now,
+
+  W,
+
+  H
+
+) {
+
+  const track = fresh
+
+    ? pixelTracks.find(function (candidate) {
+
+        return (
+
+          sameIdentity(candidate, item.anchor) &&
+
+          validFollowTrack(candidate)
+
+        );
+
+      })
+
+    : null;
+
+  // 找到同一個作品，更新即時位置。
+
+  if (track) {
+
+    if (
+
+      now - item.lastValidAt >
+
+      CONFIG.TRACK_LOST_GRACE
+
+    ) {
+
+      clearFollowMemory(item);
+
+    }
+
+    const stableTrack = smoothFollowTrack(
+
+      item,
+
+      track,
+
+      W,
+
+      H
+
+    );
+
+    item.lastValidTrack = stableTrack;
+
+    item.lastValidAt = now;
+
+    item.trackingMode = "FOLLOWING";
+
+    item.renderAlpha = 1;
+
+    return stableTrack;
+
+  }
+
+  // 暫時辨識不到作品時，
+  // 保留上一個有效位置。
+
+  const elapsed = now - item.lastValidAt;
+
+  if (
+
+    item.lastValidTrack &&
+
+    elapsed <= CONFIG.TRACK_LOST_GRACE
+
+  ) {
+
+    item.trackingMode = "HOLDING";
+
+    // 前 650ms 保持顯示，
+    // 之後逐漸淡出。
+
+    item.renderAlpha = clamp(
+
+      1 - Math.max(0, elapsed - 650) /
+
+        (CONFIG.TRACK_LOST_GRACE - 650),
+
+      0,
+
+      1
+
+    );
+
+    return item.lastValidTrack;
+
+  }
+
+  // 超過容錯時間只隱藏造型，
+  // 不刪除已經生成的 AI 圖片。
+
+  clearFollowMemory(item);
+
+  return null;
+
+}
   /***********************************************
    * 09｜保護實體作品
    *
@@ -1088,15 +1340,15 @@
 
       );
 
-      ctx.globalAlpha = clamp(
+     ctx.globalAlpha = clamp(
 
-        track.alpha * position.opacity,
+  item.renderAlpha * position.opacity,
 
-        0,
+  0,
 
-        1
+  1
 
-      );
+);
 
       ctx.imageSmoothingEnabled = true;
 
@@ -1129,164 +1381,164 @@
    * 12｜每一幀即時跟隨
    ***********************************************/
 
-  function draw(ctx, pixelTracks, W, H) {
+function draw(ctx, pixelTracks, W, H) {
 
-    state.visibleCount = 0;
+  state.visibleCount = 0;
 
-    state.hiddenCount = attachments.size;
+  state.hiddenCount = attachments.size;
 
-    for (const item of attachments.values()) {
+  for (const item of attachments.values()) {
 
-      item.visible = false;
-
-      item.lastPosition = null;
-
-    }
-
-    if (
-
-      !state.enabled ||
-
-      !ctx ||
-
-      !Array.isArray(pixelTracks) ||
-
-      !authorized() ||
-
-      document.hidden ||
-
-      !hasFreshTracks(Date.now())
-
-    ) {
-
-      return;
-
-    }
-
-    const stream = getLiveStream();
-
-    const anchorModule = getAnchor();
-
-    if (!stream || !anchorModule) {
-
-      return;
-
-    }
-
-    const session =
-
-      anchorModule.getStatus().cameraSession;
-
-    const ordered = Array.from(
-
-      attachments.values()
-
-    ).sort(function (a, b) {
-
-      const aLayer =
-
-        a.placement.layer === "BEHIND" ? 0 : 1;
-
-      const bLayer =
-
-        b.placement.layer === "BEHIND" ? 0 : 1;
-
-      return aLayer - bLayer;
-
-    });
-
-    for (const item of ordered) {
-
-      if (
-
-        item.stream !== stream ||
-
-        item.anchor.cameraSession !== session
-
-      ) {
-
-        continue;
-
-      }
-
-      const track = pixelTracks.find(
-
-        function (candidate) {
-
-          return (
-
-            sameIdentity(
-
-              candidate,
-
-              item.anchor
-
-            ) &&
-
-            validTrack(candidate)
-
-          );
-
-        }
-
-      );
-
-      // 暫時消失不刪除資料。
-
-      if (!track) {
-
-        continue;
-
-      }
-
-      const position = calculatePosition(
-
-        item,
-
-        track,
-
-        W,
-
-        H
-
-      );
-
-      try {
-
-        drawAttachment(
-
-          ctx,
-
-          item,
-
-          position,
-
-          track
-
-        );
-
-        item.visible = true;
-
-        item.lastPosition = position;
-
-        state.visibleCount++;
-
-        state.renderedCount++;
-
-      } catch (error) {
-
-        state.lastError = error.message;
-
-      }
-
-    }
-
-    state.hiddenCount =
-
-      attachments.size - state.visibleCount;
+    item.visible = false;
 
   }
 
+  if (
+
+    !state.enabled ||
+
+    !ctx ||
+
+    !Array.isArray(pixelTracks) ||
+
+    !authorized() ||
+
+    document.hidden
+
+  ) {
+
+    hideAll();
+
+    return;
+
+  }
+
+  const stream = getLiveStream();
+
+  const anchorModule = getAnchor();
+
+  if (!stream || !anchorModule) {
+
+    hideAll();
+
+    return;
+
+  }
+
+  const now = Date.now();
+
+  const fresh = hasFreshTracks(now);
+
+  const session =
+
+    anchorModule.getStatus().cameraSession;
+
+  const ordered = Array.from(
+
+    attachments.values()
+
+  ).sort(function (a, b) {
+
+    const aLayer =
+
+      a.placement.layer === "BEHIND" ? 0 : 1;
+
+    const bLayer =
+
+      b.placement.layer === "BEHIND" ? 0 : 1;
+
+    return aLayer - bLayer;
+
+  });
+
+  for (const item of ordered) {
+
+    // 攝影機來源或身分改變時，
+    // 不使用上一個作品的記憶位置。
+
+    if (
+
+      item.stream !== stream ||
+
+      item.anchor.cameraSession !== session
+
+    ) {
+
+      clearFollowMemory(item);
+
+      continue;
+
+    }
+
+    const track = resolveFollowTrack(
+
+      item,
+
+      pixelTracks,
+
+      fresh,
+
+      now,
+
+      W,
+
+      H
+
+    );
+
+    if (!track) {
+
+      continue;
+
+    }
+
+    const position = calculatePosition(
+
+      item,
+
+      track,
+
+      W,
+
+      H
+
+    );
+
+    try {
+
+      drawAttachment(
+
+        ctx,
+
+        item,
+
+        position,
+
+        track
+
+      );
+
+      item.visible = true;
+
+      item.lastPosition = position;
+
+      state.visibleCount++;
+
+      state.renderedCount++;
+
+    } catch (error) {
+
+      state.lastError = error.message;
+
+    }
+
+  }
+
+  state.hiddenCount =
+
+    attachments.size - state.visibleCount;
+
+}
 
   /***********************************************
    * 13｜設定 AI 智慧附著參數
@@ -2111,10 +2363,15 @@
 
       status: item.status,
 
-      visible: item.visible,
+    visible: item.visible,
 
-      hasImage: Boolean(item.image),
+trackingMode: item.trackingMode,
 
+lastValidAt: item.lastValidAt,
+
+renderAlpha: item.renderAlpha,
+
+hasImage: Boolean(item.image),
       imageLoading: item.imageLoading,
 
       generationRevision:
@@ -2236,21 +2493,21 @@
 
   }
 
-  function hideAll() {
+ function hideAll() {
 
-    for (const item of attachments.values()) {
+  for (const item of attachments.values()) {
 
-      item.visible = false;
+    item.visible = false;
 
-      item.lastPosition = null;
-
-    }
-
-    state.visibleCount = 0;
-
-    state.hiddenCount = attachments.size;
+    clearFollowMemory(item);
 
   }
+
+  state.visibleCount = 0;
+
+  state.hiddenCount = attachments.size;
+
+}
 
   function start() {
 
@@ -2370,7 +2627,7 @@
 
   console.info(
 
-    "[Mindspace Attachment] V2.0.0 Ready"
+    "[Mindspace Attachment] V2.1.0 Ready"
 
   );
 
