@@ -559,10 +559,15 @@ OPENAI_VISION_TIMEOUT: 90000,
 
         );
 
- }, action === "generateImage"
+}, (
+
+  action === "generateImage" ||
+
+  action === "editCharacterImage"
+
+)
 
   ? CONFIG.OPENAI_IMAGE_TIMEOUT
-
   : (
 action === "observeVision" ||
 
@@ -3230,7 +3235,215 @@ window.addEventListener(
    * 27｜公開 Mindspace AI 功能
    ***********************************************/
 
- 
+ /***********************************************
+ * STEP 3.2｜真實完整角色圖片編輯
+ ***********************************************/
+
+async function editCharacterImage(options = {}) {
+
+  if (!isAuthorized()) {
+
+    throw new Error("請重新登入管理員");
+
+  }
+
+  const scanId = String(
+
+    options.scanId || ""
+
+  ).trim();
+
+  const prompt = String(
+
+    options.prompt || ""
+
+  ).trim();
+
+  const image = options.image;
+
+  const maskedImage = options.maskedImage || null;
+
+  const generation = authGeneration;
+
+  function validReference(value) {
+
+    return (
+
+      typeof value === "string" &&
+
+      value.length <= 8000000 &&
+
+      /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(
+        value
+      )
+
+    );
+
+  }
+
+  if (!scanId || scanId.length > 100) {
+
+    throw new Error("缺少作品掃描識別碼");
+
+  }
+
+  if (!prompt || prompt.length > 3000) {
+
+    throw new Error("角色創作描述不正確");
+
+  }
+
+  if (!validReference(image)) {
+
+    throw new Error("缺少有效原始作品圖片");
+
+  }
+
+  if (maskedImage && !validReference(maskedImage)) {
+
+    throw new Error("透明遮罩圖片格式不正確");
+
+  }
+
+  let anchor = null;
+
+  if (options.anchor) {
+
+    const u = options.anchor.u;
+
+    const v = options.anchor.v;
+
+    if (
+
+      !Number.isFinite(u) ||
+
+      !Number.isFinite(v) ||
+
+      u < 0 ||
+
+      u > 1 ||
+
+      v < 0 ||
+
+      v > 1
+
+    ) {
+
+      throw new Error("角色指定位置不正確");
+
+    }
+
+    anchor = {
+
+      u: u,
+
+      v: v
+
+    };
+
+  }
+
+  const result = await requestImagination(
+
+    "editCharacterImage",
+
+    {
+
+      scanId: scanId,
+
+      image: image,
+
+      maskedImage: maskedImage,
+
+      prompt: prompt,
+
+      anchor: anchor,
+
+      isRevision: options.isRevision === true
+
+    },
+
+    "image"
+
+  );
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error("角色圖片編輯已取消");
+
+  }
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.type !== "CHARACTER_EDIT" ||
+
+    result.scanId !== scanId ||
+
+    result.referenceImageUsed !== true ||
+
+    result.newAPIRequest !== true ||
+
+    result.cached !== false ||
+
+    !result.responseId ||
+
+    !result.requestId
+
+  ) {
+
+    throw new Error("無法驗證完整角色圖片來源");
+
+  }
+
+  await validateImaginationImage(result.image);
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error("角色圖片編輯已取消");
+
+  }
+
+  emit(
+
+    "mindspace:character-image-edited",
+
+    {
+
+      scanId: scanId,
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      referenceCount: result.referenceCount
+
+    }
+
+  );
+
+  return result;
+
+}
 window.MindspaceSpatialAI = {
 
   version: CONFIG.VERSION,
@@ -3262,7 +3475,7 @@ openaiCheck: openaiCheck,
 understand: understand,
 
 generateImage: generateImage,
-
+editCharacterImage: editCharacterImage,
 analyzeAttachment: analyzeAttachment,
 
 analyzeEnvironment: analyzeEnvironment,
