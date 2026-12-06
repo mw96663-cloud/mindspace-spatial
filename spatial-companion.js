@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.9.1
+ * Mindspace Spatial Companion V1.9.2
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.9.1",
+    VERSION: "1.9.2",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -1318,11 +1318,47 @@ window.addEventListener(
     return null;
   }
 
-  clearPending("new-anchor-request");
+  const scanModule =
+  window.MindspaceSpatialScan;
 
-  state.pending = {
+const current =
+
+  scanModule &&
+
+  typeof scanModule.getCurrentIdentity === "function"
+
+    ? scanModule.getCurrentIdentity(role.id)
+
+    : null;
+
+if (!current) {
+
+  return reply(
+
+    "我還找不到你的實體作品，可以先把積木放到畫面中喔！",
+
+    "local"
+
+  );
+
+}
+
+clearPending("new-anchor-request");
+state.pending = {
+
     type: "ANCHOR",
+
     roleId: role.id,
+
+    identity: current.identity,
+
+    trackId: current.trackId,
+
+    trackBornAt: current.trackBornAt,
+
+    cameraSession: current.cameraSession,
+
+    characterId: role.characterId || null,
     part: partName.slice(0, 100),
     style: cleanText(style).slice(0, 300)
       || "basic",
@@ -1380,7 +1416,52 @@ window.addEventListener(
   );
 
   if (!role) return false;
+const scanModule =
+  window.MindspaceSpatialScan;
 
+const current =
+
+  scanModule &&
+
+  typeof scanModule.getCurrentIdentity === "function"
+
+    ? scanModule.getCurrentIdentity(role.id)
+
+    : null;
+
+if (
+
+  !current ||
+
+  current.identity !== pending.identity ||
+
+  String(position.trackId) !==
+    String(pending.trackId) ||
+
+  position.trackBornAt !==
+    pending.trackBornAt ||
+
+  position.cameraSession !==
+    pending.cameraSession ||
+
+  (role.characterId || null) !==
+    pending.characterId
+
+) {
+
+  clearPending("anchor-identity-changed");
+
+  reply(
+
+    "作品的位置或身分改變了，我們再重新指定一次吧！",
+
+    "local"
+
+  );
+
+  return false;
+
+}
   const attachment = {
 
     id:
@@ -1433,52 +1514,154 @@ window.addEventListener(
 
   };
 
-  role.attachments.push(attachment);
-
-  role.progress.appearance = true;
-
-  clearPending("anchor-confirmed");
-
  /***********************************************
- * STEP 3.2｜完整角色圖片生成
+ * V1.9.2｜指定角色與手指定位生成
  ***********************************************/
 
-emit(
+const characterAI =
+  window.MindspaceSpatialCharacterAI;
 
-  "mindspace:character-request",
+if (
 
-  {
+  !characterAI ||
 
-    requestId: attachment.id,
+  typeof characterAI.enqueue !== "function"
 
-    roleId: role.id,
+) {
 
-    description:
+  reply(
 
-      "保留兒童原本的完整作品，加入：" +
+    "角色生成系統還沒有準備好喔！",
 
-      attachment.part,
+    "local"
 
-    style: attachment.style,
+  );
 
-    imagePrompt: attachment.imagePrompt,
+  return false;
 
-    anchor: clone(attachment.anchor),
+}
 
-    source: "confirmed-anchor"
+const character =
+  getDigitalCharacterForRole(role);
+
+const description =
+
+  "保留目前完整作品的原始造型、顏色、" +
+
+  "積木排列以及先前已生成的所有特徵。" +
+
+  "依照兒童指定的位置自然加入：" +
+
+  attachment.part +
+
+  "。新增造型必須維持 Plus-Plus 積木風格。";
+
+let jobId = null;
+
+try {
+
+  if (character) {
+
+    jobId = enqueueDigitalRevision(
+
+      role,
+
+      description,
+
+      {
+
+        requestId: attachment.id,
+
+        style: attachment.style,
+
+        imagePrompt: attachment.imagePrompt,
+
+        anchor: clone(attachment.anchor)
+
+      }
+
+    );
+
+  } else {
+
+    jobId = characterAI.enqueue({
+
+      requestId: attachment.id,
+
+      roleId: role.id,
+
+      identity: current.identity,
+
+      trackBornAt: current.trackBornAt,
+
+      cameraSession: current.cameraSession,
+
+      description: description,
+
+      style: attachment.style,
+
+      imagePrompt: attachment.imagePrompt,
+
+      anchor: clone(attachment.anchor),
+
+      source: "confirmed-anchor"
+
+    });
 
   }
 
-);
+  if (!jobId) {
 
-  reply(
-    "好，我記住你指定的位置了！",
-    "local"
+    throw new Error("角色生成需求未成功加入");
+
+  }
+
+} catch (error) {
+
+  console.warn(
+
+    "[Mindspace Companion] 定位生成失敗",
+
+    error.message
+
   );
 
-  return attachment;
+  reply(
+
+    "這次還沒有成功，我們可以再試一次喔！",
+
+    "local"
+
+  );
+
+  return false;
+
 }
 
+attachment.jobId = jobId;
+
+attachment.characterId =
+
+  character ? character.id : null;
+
+attachment.identity = current.identity;
+
+role.attachments.push(attachment);
+
+role.progress.appearance = true;
+
+clearPending("anchor-confirmed");
+
+reply(
+
+  "好，我記住你指定的位置了！",
+
+  "local"
+
+);
+
+return attachment;
+}
   /***********************************************
    * 建立 AI 世界資訊
    ***********************************************/
