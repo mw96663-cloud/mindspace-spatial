@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Character AI V1.2.0
+ * Mindspace Spatial Character AI V1.2.1
  *
  * STEP 3.2
  *
@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.2.1",
 
     MAX_QUEUE: 15,
 
@@ -206,88 +206,124 @@
 
   function findScan(request) {
 
-    const scanModule = getScanModule();
+  const scanModule = getScanModule();
 
-    const tracker = window.MindspaceSpatialTracker;
+  if (
 
-    if (!scanModule || !tracker) {
+    !scanModule ||
 
-      throw new Error("作品掃描模組尚未載入");
+    typeof scanModule.getCurrentIdentity !== "function" ||
 
-    }
+    typeof scanModule.getScanByIdentity !== "function"
 
-    const roleId = String(request.roleId);
+  ) {
 
-    const track = tracker.getTracks().find(item =>
-
-      String(item.id) === roleId &&
-
-      item.visible === true &&
-
-      item.state === "detected"
-
-    );
-
-    if (!track) {
-
-      throw new Error("目前沒有可確認的實體作品");
-
-    }
-
-    const session = scanModule.getStatus().cameraSession;
-
-    const scans = scanModule.getScans(true);
-
-    const scan = scans.reverse().find(item =>
-
-      item.roleId === roleId &&
-
-      item.trackBornAt === track.bornAt &&
-
-      item.cameraSession === session
-
-    );
-
-    if (!scan || !scan.rawImage) {
-
-      throw new Error("作品尚未完成自動掃描");
-
-    }
-
-    if (request.anchor) {
-
-      const anchor = request.anchor;
-
-      if (
-
-        String(anchor.trackId) !== String(track.id) ||
-
-        anchor.trackBornAt !== track.bornAt ||
-
-        !Number.isFinite(anchor.u) ||
-
-        !Number.isFinite(anchor.v) ||
-
-        anchor.u < 0 ||
-
-        anchor.u > 1 ||
-
-        anchor.v < 0 ||
-
-        anchor.v > 1
-
-      ) {
-
-        throw new Error("指定位置與掃描作品不一致");
-
-      }
-
-    }
-
-    return scan;
+    throw new Error("作品掃描模組版本不相容");
 
   }
 
+  const roleId = String(request.roleId);
+
+  const current =
+    scanModule.getCurrentIdentity(roleId);
+
+  if (!current) {
+
+    throw new Error("目前沒有可確認的實體作品");
+
+  }
+
+  if (
+
+    request.identity &&
+
+    request.identity !== current.identity
+
+  ) {
+
+    throw new Error("實體作品身分已改變");
+
+  }
+
+  if (
+
+    request.trackBornAt !== undefined &&
+
+    request.trackBornAt !== current.trackBornAt
+
+  ) {
+
+    throw new Error("作品追蹤生命週期不一致");
+
+  }
+
+  if (
+
+    request.cameraSession !== undefined &&
+
+    request.cameraSession !== current.cameraSession
+
+  ) {
+
+    throw new Error("攝影機工作階段已改變");
+
+  }
+
+  const scan = scanModule.getScanByIdentity(
+
+    current.identity,
+
+    true
+
+  );
+
+  if (!scan || !scan.rawImage) {
+
+    throw new Error("作品尚未完成自動掃描");
+
+  }
+
+  if (request.anchor) {
+
+    const anchor = request.anchor;
+
+    if (
+
+      String(anchor.trackId) !== String(current.trackId) ||
+
+      anchor.trackBornAt !== current.trackBornAt ||
+
+      (
+
+        anchor.cameraSession !== undefined &&
+
+        anchor.cameraSession !== current.cameraSession
+
+      ) ||
+
+      !Number.isFinite(anchor.u) ||
+
+      !Number.isFinite(anchor.v) ||
+
+      anchor.u < 0 ||
+
+      anchor.u > 1 ||
+
+      anchor.v < 0 ||
+
+      anchor.v > 1
+
+    ) {
+
+      throw new Error("指定位置與掃描作品不一致");
+
+    }
+
+  }
+
+  return scan;
+
+}
   /***********************************************
    * 05｜讀取生成圖片
    ***********************************************/
