@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.8.0
+ * Mindspace Spatial Companion V1.9.0
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.8.0",
+    VERSION: "1.9.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -149,86 +149,489 @@
 /***********************************************
  * V1.5｜根據真實追蹤選擇目前作品
  ***********************************************/
+/***********************************************
+ * STEP 3.5｜數位角色身分與選擇
+ ***********************************************/
 
+let selectedDigitalCharacterId = null;
+
+function getDigitalCharacters() {
+
+  const module =
+    window.MindspaceSpatialCharacterAI;
+
+  if (
+    !module ||
+    typeof module.getCharacters !== "function"
+  ) {
+
+    return [];
+
+  }
+
+  return module.getCharacters();
+
+}
+
+function getDigitalCharacterForRole(role) {
+
+  if (!role) return null;
+
+  const characters = getDigitalCharacters();
+
+  if (role.characterId) {
+
+    return characters.find(function(item) {
+
+      return item.id === role.characterId;
+
+    }) || null;
+
+  }
+
+  return null;
+
+}
+
+function isDigitalCharacterFree(characterId) {
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  if (
+    !renderer ||
+    typeof renderer.getCharacter !== "function"
+  ) {
+
+    return false;
+
+  }
+
+  const character =
+    renderer.getCharacter(characterId);
+
+  return Boolean(
+
+    character &&
+    character.linked === false
+
+  );
+
+}
+
+function selectDigitalCharacter(characterId) {
+
+  if (state.busy || state.guiding) {
+
+    return false;
+
+  }
+
+  const character = getDigitalCharacters()
+    .find(function(item) {
+
+      return item.id === characterId;
+
+    });
+
+  if (!character) return false;
+
+  const role = Array.from(
+    state.roles.values()
+  ).find(function(item) {
+
+    return item.characterId === character.id;
+
+  });
+
+  if (!role) return false;
+
+  if (!selectRole(role.id)) {
+
+    return false;
+
+  }
+
+  selectedDigitalCharacterId = character.id;
+
+  return true;
+
+}
+
+function resolveNamedCharacter(text) {
+
+  const value = compactText(text);
+
+  const matches = Array.from(
+    state.roles.values()
+  ).filter(function(role) {
+
+    return (
+
+      role.name &&
+      role.characterId &&
+      value.includes(compactText(role.name))
+
+    );
+
+  });
+
+  if (matches.length !== 1) {
+
+    return false;
+
+  }
+
+  return selectDigitalCharacter(
+    matches[0].characterId
+  );
+
+}
+
+/***********************************************
+ * 完整角色圖片生成接口
+ ***********************************************/
+
+function enqueueDigitalRevision(
+  role,
+  description,
+  options = {}
+) {
+
+  const character =
+    getDigitalCharacterForRole(role);
+
+  const module =
+    window.MindspaceSpatialCharacterAI;
+
+  if (!character || !module) {
+
+    return null;
+
+  }
+
+  const jobId = module.enqueue({
+
+    characterId: character.id,
+
+    roleId: character.roleId,
+
+    identity: character.identity,
+
+    requestId:
+      options.requestId ||
+      crypto.randomUUID(),
+
+    description: cleanText(description),
+
+    style: cleanText(options.style),
+
+    imagePrompt: cleanText(
+      options.imagePrompt
+    ),
+
+    anchor: options.anchor || null
+
+  });
+
+  return jobId;
+
+}
+
+/***********************************************
+ * 接收已完成的數位角色
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:character-ready",
+
+  function(event) {
+
+    const character = event.detail;
+
+    if (!character || !character.id) {
+
+      return;
+
+    }
+
+    let role = Array.from(
+      state.roles.values()
+    ).find(function(item) {
+
+      return item.characterId === character.id;
+
+    });
+
+    if (!role) {
+
+      role = state.roles.get(
+        String(character.roleId)
+      );
+
+    }
+
+    if (!role) return;
+
+    if (
+      role.characterId &&
+      role.characterId !== character.id
+    ) {
+
+      console.warn(
+        "[Mindspace Companion] 角色身分衝突，暫不覆蓋",
+        character.id
+      );
+
+      return;
+
+    }
+
+    role.characterId = character.id;
+
+    role.scanIdentity = character.identity;
+
+    role.trackBornAt = character.trackBornAt;
+
+    role.cameraSession = character.cameraSession;
+
+    role.characterRevision = character.revision;
+
+    role.visualDescription =
+      character.description || "";
+
+  }
+
+);
+
+/***********************************************
+ * 接收數位角色點選事件
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:character-control",
+
+  function(event) {
+
+    const detail = event.detail || {};
+
+    if (
+      detail.action === "SELECTED" &&
+      detail.characterId
+    ) {
+
+      selectDigitalCharacter(
+        detail.characterId
+      );
+
+    }
+
+  }
+
+);
+
+window.addEventListener(
+
+  "mindspace:character-unlinked",
+
+  function(event) {
+
+    const detail = event.detail || {};
+
+    if (detail.characterId) {
+
+      selectDigitalCharacter(
+        detail.characterId
+      );
+
+    }
+
+  }
+
+);
+
+window.addEventListener(
+
+  "mindspace:companion-stop",
+
+  function() {
+
+    selectedDigitalCharacterId = null;
+
+  }
+
+);
 function resolveCurrentRole() {
 
   if (
     state.busy ||
     state.guiding
   ) {
+
     return getActiveRole();
+
   }
 
-   const tracker = window.MindspaceSpatialTracker;
+  const active = getActiveRole();
+
+  /***********************************************
+   * 保留兒童主動選擇的數位角色
+   ***********************************************/
 
   if (
-    !tracker ||
-    !tracker.getStatus().running
+
+    active &&
+
+    active.characterId &&
+
+    selectedDigitalCharacterId ===
+      active.characterId &&
+
+    getDigitalCharacterForRole(active)
+
   ) {
+
+    return active;
+
+  }
+
+  /***********************************************
+   * 保留尚未完成的指尖定位
+   ***********************************************/
+
+  if (
+
+    state.pending &&
+
+    state.pending.type === "ANCHOR"
+
+  ) {
+
+    return active;
+
+  }
+
+  const tracker =
+    window.MindspaceSpatialTracker;
+
+  if (
+
+    !tracker ||
+
+    !tracker.getStatus().running
+
+  ) {
+
+    if (
+      active &&
+      getDigitalCharacterForRole(active)
+    ) {
+
+      return active;
+
+    }
 
     clearActiveRole();
 
     return null;
 
   }
+
   const visible = tracker.getTracks()
     .filter(function(track) {
 
       return (
+
         track.visible &&
+
         track.state === "detected" &&
+
         track.confidence >= 0.45 &&
+
         track.alpha >= 0.75
+
       );
 
     });
 
-  const active = getActiveRole();
+  /***********************************************
+   * 優先發現尚未轉譯的新作品
+   ***********************************************/
 
-  if (
-    active &&
-    visible.some(function(track) {
-      return String(track.id) === active.id;
-    })
-  ) {
-    return active;
-  }
+  const newTracks = visible.filter(
+    function(track) {
 
-  // 有等待中的定位指令時，
-  // 不擅自將造型轉移到其他作品。
+      const role = state.roles.get(
+        String(track.id)
+      );
 
-  if (
-    state.pending &&
-    state.pending.type === "ANCHOR"
-  ) {
-    return active;
-  }
+      return !role || !role.characterId;
 
-  if (visible.length !== 1) {
-
-    if (active) {
-      clearActiveRole();
-    }
-
-    return null;
-  }
-
-  const track = visible[0];
-
-  const id = String(track.id);
-
-  const role = registerRole(
-    id,
-    {
-      kind: state.roles.has(id)
-        ? state.roles.get(id).kind
-        : "UNKNOWN"
     }
   );
 
+  let track = null;
+
+  if (newTracks.length === 1) {
+
+    track = newTracks[0];
+
+  } else if (
+
+    active &&
+
+    visible.some(function(item) {
+
+      return String(item.id) === active.id;
+
+    })
+
+  ) {
+
+    return active;
+
+  } else if (visible.length === 1) {
+
+    track = visible[0];
+
+  }
+
+  if (!track) {
+
+    if (
+      active &&
+      getDigitalCharacterForRole(active)
+    ) {
+
+      return active;
+
+    }
+
+    clearActiveRole();
+
+    return null;
+
+  }
+
+  const id = String(track.id);
+
+  const role = registerRole(id, {
+
+    kind: state.roles.has(id)
+
+      ? state.roles.get(id).kind
+
+      : "UNKNOWN"
+
+  });
+
   if (state.activeRoleId !== id) {
 
-    clearPending("single-visible-creation");
+    selectedDigitalCharacterId = null;
+
+    clearPending("new-visible-creation");
 
     selectRole(id);
 
@@ -426,9 +829,11 @@ function resolveCurrentRole() {
       return role;
     }
 
-    clearPending("new-creation");
+    selectedDigitalCharacterId = null;
 
-    selectRole(id);
+clearPending("new-creation");
+
+selectRole(id);
 
     state.pending = {
       type: "DESCRIPTION",
@@ -1043,7 +1448,73 @@ emit(
  ***********************************************/
 
 function getLatestVision() {
+/***********************************************
+ * 已解綁角色不需要重新放回攝影機
+ ***********************************************/
 
+const digitalCharacter =
+  getDigitalCharacterForRole(role);
+
+if (
+
+  digitalCharacter &&
+
+  isDigitalCharacterFree(digitalCharacter.id)
+
+) {
+
+  clearPending("digital-character-revision");
+
+  const jobId = enqueueDigitalRevision(
+
+    role,
+
+    command.description || text,
+
+    {
+
+      requestId:
+        result.responseId ||
+        result.requestId,
+
+      style: "Plus-Plus 2.5D",
+
+      imagePrompt:
+        command.imagePrompt || ""
+
+    }
+
+  );
+
+  if (!jobId) {
+
+    return null;
+
+  }
+
+  role.progress.appearance = true;
+
+  return reply(
+
+    "好呀！我們來幫" +
+
+    (role.name || "它") +
+
+    "加上新的造型。",
+
+    "local",
+
+    {
+
+      jobId: jobId,
+
+      characterId: digitalCharacter.id
+
+    }
+
+  );
+
+}
   const observer = window.MindspaceSpatialObserver;
 
   if (
@@ -1852,15 +2323,72 @@ state.busy ||
   /^(?:我想要|我要|我想加|我想讓它長出|我想讓牠長出|讓它長出|讓牠長出|幫它加|幫牠加|加上)(?:一雙|一個|一對|兩個|兩隻|一隻|兩片|一片)?(眼睛|嘴巴|鼻子|耳朵|翅膀|觸角|尾巴)$/
 );
 
-      if (basicPart) {
+    if (basicPart) {
 
-        clearPending("new-idea");
+  clearPending("new-idea");
 
-        return askPartPosition(
-          basicPart[1],
-          "basic"
-        );
+  const character =
+    getDigitalCharacterForRole(role);
+
+  if (
+
+    character &&
+
+    isDigitalCharacterFree(character.id)
+
+  ) {
+
+    const jobId = enqueueDigitalRevision(
+
+      role,
+
+      "保留目前完整角色的造型、顏色及既有特徵，依照兒童的想法加入：" +
+
+      basicPart[1] +
+
+      "。請將新增造型自然融合在角色身上。",
+
+      {
+
+        style: "Plus-Plus 2.5D"
+
       }
+
+    );
+
+    if (jobId) {
+
+      return reply(
+
+        "好呀！我們來幫" +
+
+        (role.name || "它") +
+
+        "加上" +
+
+        basicPart[1] +
+
+        "。",
+
+        "local"
+
+      );
+
+    }
+
+    return null;
+
+  }
+
+  return askPartPosition(
+
+    basicPart[1],
+
+    "basic"
+
+  );
+
+}
     }
 
     // 手指定位確認。
@@ -2044,7 +2572,18 @@ return reply(
 // 在理解兒童語音前，
 // 先確認目前實際可操作的積木。
 
-resolveCurrentRole();
+/***********************************************
+ * 優先理解兒童明確指定的數位角色
+ ***********************************************/
+
+const namedCharacterSelected =
+  resolveNamedCharacter(text);
+
+if (!namedCharacterSelected) {
+
+  resolveCurrentRole();
+
+}
 
 addHistory("child", text, "speech");
 
@@ -2387,17 +2926,42 @@ if (
 
 ) {
 
-  if (!window.MindspaceSpatialCharacterAI) {
+  const characterAI =
+    window.MindspaceSpatialCharacterAI;
 
-    throw new Error("完整角色生成模組尚未載入");
+  if (!characterAI) {
+
+    throw new Error(
+      "完整角色生成模組尚未載入"
+    );
 
   }
 
-  emit(
+  const previous =
+    getDigitalCharacterForRole(role);
 
-    "mindspace:character-request",
+  if (previous) {
 
-    {
+    enqueueDigitalRevision(
+
+      role,
+
+      command.description || text,
+
+      {
+
+        requestId: result.responseId,
+
+        imagePrompt:
+          command.imagePrompt || ""
+
+      }
+
+    );
+
+  } else {
+
+    characterAI.enqueue({
 
       requestId: result.responseId,
 
@@ -2405,7 +2969,7 @@ if (
 
       description: cleanText(
 
-        command.description || value
+        command.description || text
 
       ),
 
@@ -2415,13 +2979,15 @@ if (
 
       ),
 
+      initialOnly: true,
+
       source: "OpenAI",
 
       responseId: result.responseId
 
-    }
+    });
 
-  );
+  }
 
 }
       // 保留原本真實 AI 創作指令事件。
@@ -2639,6 +3205,7 @@ window.MindspaceSpatialCompanion = {
 
   registerRole: registerRole,
   selectRole: selectRole,
+  selectDigitalCharacter: selectDigitalCharacter,
   onNewCreation: onNewCreation,
 
   askName: askName,
@@ -2662,7 +3229,9 @@ window.MindspaceSpatialCompanion = {
 };
 
 console.info(
-  "[Mindspace Companion] V1.5.0 Ready"
+  "[Mindspace Companion] V" +
+  CONFIG.VERSION +
+  " Ready"
 );
 
 })();
