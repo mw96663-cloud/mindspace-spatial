@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Mask V1.0.0
+ * Mindspace Spatial Mask V1.1.0
  *
  * 即時實體積木輪廓遮罩
  *
@@ -25,7 +25,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     UPDATE_INTERVAL: 66,
 
@@ -1507,37 +1507,261 @@
 
   );
 
+/***********************************************
+ * STEP 3.1｜單一作品掃描影像輸出
+ ***********************************************/
 
+function captureCreation(video, track, W, H) {
+
+  if (!enabled || !validVideo(video)) {
+
+    throw new Error("攝影機尚未準備完成");
+
+  }
+
+  if (!validTrack(track)) {
+
+    throw new Error("作品追蹤尚未穩定");
+
+  }
+
+  prepareCanvas(video);
+
+  // 固定同一張原始攝影機影格。
+
+  const source = document.createElement("canvas");
+
+  source.width = video.videoWidth;
+
+  source.height = video.videoHeight;
+
+  const sourceCtx = source.getContext("2d");
+
+  sourceCtx.drawImage(video, 0, 0);
+
+  const aw = analysisCanvas.width;
+
+  const ah = analysisCanvas.height;
+
+  analysisCtx.drawImage(source, 0, 0, aw, ah);
+
+  const frame = analysisCtx.getImageData(
+
+    0, 0, aw, ah
+
+  );
+
+  const region = getRegion(track, W, H);
+
+  const maskImage = maskCtx.createImageData(aw, ah);
+
+  const previousPixels = state.foregroundPixels;
+
+  const previousColors = state.backgroundColors;
+
+  let success = false;
+
+  try {
+
+    state.foregroundPixels = 0;
+
+    state.backgroundColors = [];
+
+    success = segmentTrack(
+
+      frame.data,
+
+      maskImage.data,
+
+      track,
+
+      W,
+
+      H
+
+    );
+
+  } finally {
+
+    state.foregroundPixels = previousPixels;
+
+    state.backgroundColors = previousColors;
+
+  }
+
+  // 轉換回原始攝影機解析度。
+
+  const sx = source.width / aw;
+
+  const sy = source.height / ah;
+
+  const left = Math.floor(region.x * sx);
+
+  const top = Math.floor(region.y * sy);
+
+  const right = Math.min(
+
+    source.width,
+
+    Math.ceil((region.x + region.width) * sx)
+
+  );
+
+  const bottom = Math.min(
+
+    source.height,
+
+    Math.ceil((region.y + region.height) * sy)
+
+  );
+
+  const width = right - left;
+
+  const height = bottom - top;
+
+  if (width < 5 || height < 5) {
+
+    throw new Error("作品掃描範圍過小");
+
+  }
+
+  const raw = document.createElement("canvas");
+
+  raw.width = width;
+
+  raw.height = height;
+
+  const rawCtx = raw.getContext("2d");
+
+  rawCtx.drawImage(
+
+    source,
+
+    left, top, width, height,
+
+    0, 0, width, height
+
+  );
+
+  let maskedImage = null;
+
+  if (success) {
+
+    const localMask = document.createElement("canvas");
+
+    localMask.width = aw;
+
+    localMask.height = ah;
+
+    localMask.getContext("2d").putImageData(
+
+      maskImage, 0, 0
+
+    );
+
+    const masked = document.createElement("canvas");
+
+    masked.width = width;
+
+    masked.height = height;
+
+    const maskedCtx = masked.getContext("2d");
+
+    maskedCtx.drawImage(raw, 0, 0);
+
+    maskedCtx.globalCompositeOperation =
+
+      "destination-in";
+
+    maskedCtx.drawImage(
+
+      localMask,
+
+      left / sx,
+
+      top / sy,
+
+      width / sx,
+
+      height / sy,
+
+      0, 0, width, height
+
+    );
+
+    maskedCtx.globalCompositeOperation =
+
+      "source-over";
+
+    maskedImage = masked.toDataURL("image/png");
+
+  }
+
+  return {
+
+    trackId: track.id,
+
+    trackBornAt: track.bornAt,
+
+    capturedAt: Date.now(),
+
+    rawImage: raw.toDataURL("image/png"),
+
+    maskedImage: maskedImage,
+
+    maskSuccess: success,
+
+    imageWidth: width,
+
+    imageHeight: height,
+
+    position: {
+
+      x: track.x / W,
+
+      y: track.y / H,
+
+      width: track.rect.width / W,
+
+      height: track.rect.height / H
+
+    },
+
+    crop: {
+
+      x: left / source.width,
+
+      y: top / source.height,
+
+      width: width / source.width,
+
+      height: height / source.height
+
+    }
+
+  };
+
+}
   /***********************************************
    * 21｜公開模組
    ***********************************************/
 
-  window.MindspaceSpatialMask = {
+ window.MindspaceSpatialMask = {
 
-    version: CONFIG.VERSION,
+  version: CONFIG.VERSION,
 
-    start,
+  start,
 
-    stop,
+  stop,
 
-    reset,
+  reset,
 
-    draw,
+  draw,
 
-    setThreshold,
+  setThreshold,
 
-    getStatus
+  captureCreation,
 
-  };
+  getStatus
 
-  console.log(
-
-    "[Mindspace Mask] V" +
-
-    CONFIG.VERSION +
-
-    " 已載入"
-
-  );
-
-})();
+};
