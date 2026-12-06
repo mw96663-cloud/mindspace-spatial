@@ -1524,7 +1524,100 @@ const imaginationBusy = {
   vision: false
 
 };
+/*************************************************
+ * STEP 3.7｜OpenAI 額度保護
+ *************************************************/
 
+const imaginationQuotaState = {
+
+  textBlockedDate: "",
+
+  imageBlockedDate: "",
+
+  lastError: ""
+
+};
+
+function getImaginationQuotaDate() {
+
+  return new Intl.DateTimeFormat(
+    "en-CA",
+    {
+
+      timeZone: "Asia/Taipei",
+
+      year: "numeric",
+
+      month: "2-digit",
+
+      day: "2-digit"
+
+    }
+  ).format(new Date());
+
+}
+
+function isImaginationQuotaBlocked(channel) {
+
+  const today = getImaginationQuotaDate();
+
+  if (channel === "image") {
+
+    return (
+      imaginationQuotaState.imageBlockedDate === today
+    );
+
+  }
+
+  return (
+    imaginationQuotaState.textBlockedDate === today
+  );
+
+}
+
+function rememberImaginationQuotaError(message) {
+
+  const text = String(message || "");
+
+  if (!text.includes("使用額度已達上限")) {
+
+    return;
+
+  }
+
+  const today = getImaginationQuotaDate();
+
+  if (text.includes("OpenAI image")) {
+
+    imaginationQuotaState.imageBlockedDate = today;
+
+  } else if (text.includes("OpenAI text")) {
+
+    imaginationQuotaState.textBlockedDate = today;
+
+  } else {
+
+    return;
+
+  }
+
+  imaginationQuotaState.lastError = text;
+
+  emit("mindspace:openai-quota-blocked", {
+
+    textBlocked:
+      isImaginationQuotaBlocked("text"),
+
+    imageBlocked:
+      isImaginationQuotaBlocked("image"),
+
+    message: text,
+
+    date: today
+
+  });
+
+}
 const imaginationUsage = {
 
   textRequests: 0,
@@ -1577,7 +1670,19 @@ async function requestImagination(
     );
 
   }
+if (isImaginationQuotaBlocked(channel)) {
 
+  throw new Error(
+
+    channel === "image"
+
+      ? "今日 OpenAI image 使用額度已達上限"
+
+      : "今日 OpenAI text 使用額度已達上限"
+
+  );
+
+}
   if (imaginationBusy[channel]) {
 
     throw new Error(
@@ -1779,7 +1884,11 @@ async function requestImagination(
   } catch (error) {
 
     imaginationUsage.errors++;
+rememberImaginationQuotaError(
 
+  error.message
+
+);
     console.error(
 
       "[Mindspace OpenAI]",
@@ -3035,6 +3144,18 @@ function getImaginationStatus() {
 
     visionBusy: imaginationBusy.vision,
 
+    textQuotaBlocked:
+      isImaginationQuotaBlocked("text"),
+
+    visionQuotaBlocked:
+      isImaginationQuotaBlocked("vision"),
+
+    imageQuotaBlocked:
+      isImaginationQuotaBlocked("image"),
+
+    quotaError:
+      imaginationQuotaState.lastError,
+
     usage: Object.assign(
       {},
       imaginationUsage
@@ -3046,7 +3167,6 @@ function getImaginationStatus() {
   };
 
 }
-
 
 /*************************************************
  * 08｜授權失效時清除暫存圖片
