@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.9.3
+ * Mindspace Spatial Companion V1.9.4
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.9.3",
+    VERSION: "1.9.4",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -3209,8 +3209,25 @@ if (
 
   command.intent === "ENVIRONMENT" &&
 
-  command.needsImage === true
+command.environment &&
 
+[
+
+  "ADD",
+
+  "MOVE",
+
+  "RESIZE",
+
+  "MODIFY",
+
+  "BACKGROUND"
+
+].includes(
+
+  command.environment.operation
+
+) 
 ) {
 
   if (
