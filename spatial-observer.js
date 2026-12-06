@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.5.0",
+  VERSION: "1.5.1",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -2768,9 +2768,10 @@ window.MindspaceSpatialObserver = {
 
 console.info(
 
-  "[Mindspace Observer] V1.4.0 Ready"
+  "[Mindspace Observer] V" +
+  CONFIG.VERSION +
+  " Ready"
 
 );
 
 })();
-
