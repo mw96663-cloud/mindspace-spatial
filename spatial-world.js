@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.6.0",
+    VERSION: "1.7.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -1914,6 +1914,12 @@ if (window.MindspaceSpatialMask) {
 
 if (window.MindspaceSpatialScan) {
 
+/***********************************************
+ * STEP 3.1｜自動作品掃描
+ ***********************************************/
+
+if (window.MindspaceSpatialScan) {
+
   window.MindspaceSpatialScan.update(
 
     video,
@@ -1930,6 +1936,31 @@ if (window.MindspaceSpatialScan) {
 
 }
 
+/***********************************************
+ * STEP 3.4｜完整角色實體跟隨與自由控制
+ ***********************************************/
+
+if (window.MindspaceSpatialCharacterControl) {
+
+  window.MindspaceSpatialCharacterControl.update(
+
+    video,
+
+    activeTracks,
+
+    W,
+
+    H,
+
+    now,
+
+    worldMode
+
+  );
+
+}
+
+      // 世界背景或鏡頭背景
       // 世界背景或鏡頭背景
 
       if (worldMode) {
