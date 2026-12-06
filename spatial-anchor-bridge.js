@@ -14,14 +14,21 @@
 
   if (window.MindspaceSpatialAnchorBridge) return;
 
-  const CONFIG = {
-    VERSION: "1.0.0",
-    INTERVAL: 100,
-    HISTORY_AGE: 3500,
-    MAX_HISTORY: 40,
-    REQUEST_TIMEOUT: 60000,
-    MAX_POSITION_DIFFERENCE: 0.18
-  };
+const CONFIG = {
+
+  VERSION: "1.1.0",
+
+  INTERVAL: 100,
+
+  HISTORY_AGE: 15000,
+
+  MAX_HISTORY: 40,
+
+  REQUEST_TIMEOUT: 300000,
+
+  MAX_POSITION_DIFFERENCE: 0.18
+
+};
 
   let request = null;
   let history = [];
