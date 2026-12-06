@@ -1448,73 +1448,7 @@ emit(
  ***********************************************/
 
 function getLatestVision() {
-/***********************************************
- * 已解綁角色不需要重新放回攝影機
- ***********************************************/
 
-const digitalCharacter =
-  getDigitalCharacterForRole(role);
-
-if (
-
-  digitalCharacter &&
-
-  isDigitalCharacterFree(digitalCharacter.id)
-
-) {
-
-  clearPending("digital-character-revision");
-
-  const jobId = enqueueDigitalRevision(
-
-    role,
-
-    command.description || text,
-
-    {
-
-      requestId:
-        result.responseId ||
-        result.requestId,
-
-      style: "Plus-Plus 2.5D",
-
-      imagePrompt:
-        command.imagePrompt || ""
-
-    }
-
-  );
-
-  if (!jobId) {
-
-    return null;
-
-  }
-
-  role.progress.appearance = true;
-
-  return reply(
-
-    "好呀！我們來幫" +
-
-    (role.name || "它") +
-
-    "加上新的造型。",
-
-    "local",
-
-    {
-
-      jobId: jobId,
-
-      characterId: digitalCharacter.id
-
-    }
-
-  );
-
-}
   const observer = window.MindspaceSpatialObserver;
 
   if (
@@ -2684,7 +2618,87 @@ if (command.intent === "ATTACHMENT") {
     );
 
   }
+/***********************************************
+ * 已解綁角色不需要重新放回攝影機
+ ***********************************************/
 
+const digitalCharacter =
+  getDigitalCharacterForRole(role);
+
+if (
+
+  digitalCharacter &&
+
+  isDigitalCharacterFree(digitalCharacter.id)
+
+) {
+
+  clearPending("digital-character-revision");
+
+  const jobId = enqueueDigitalRevision(
+
+    role,
+
+    command.description || text,
+
+    {
+
+      requestId:
+        result.responseId ||
+        result.requestId,
+
+      style: "Plus-Plus 2.5D",
+
+      imagePrompt:
+        command.imagePrompt || ""
+
+    }
+
+  );
+
+  if (!jobId) {
+
+    return null;
+
+  }
+
+  role.progress.appearance = true;
+
+  return reply(
+
+    "好呀！我們來幫" +
+
+    (role.name || "它") +
+
+    "加上新的造型。",
+
+    "local",
+
+    {
+
+      jobId: jobId,
+
+      characterId: digitalCharacter.id
+
+    }
+
+  );
+
+}function getLatestVision() {
+
+  const observer = window.MindspaceSpatialObserver;
+
+  if (
+
+    !observer ||
+
+    typeof observer.getVisionContext !== "function"
+
+  ) {
+
+    return null;
+
+  }
   const observer =
     window.MindspaceSpatialObserver;
 
