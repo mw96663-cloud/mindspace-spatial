@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.5.1",
+  VERSION: "1.5.2",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -1600,12 +1600,13 @@ function clone(value) {
   /***********************************************
    * 判斷是否適合開口
    ***********************************************/
-if (!autonomousAIAllowed("text")) {
-
-  return false;
-
-}
 function canGuide() {
+
+  if (!autonomousAIAllowed("text")) {
+
+    return false;
+
+  }
 
   const voice = getVoice();
   const companion = getCompanion();
