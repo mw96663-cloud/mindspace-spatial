@@ -23,43 +23,43 @@
    * 01｜系統設定
    ***********************************************/
 
-  const CONFIG = {
+const CONFIG = {
 
-    VERSION: "1.0.0",
+  VERSION: "1.1.0",
 
-    UPDATE_INTERVAL: 100,
+  UPDATE_INTERVAL: 100,
 
-    DWELL_TIME: 600,
+  DWELL_TIME: 450,
 
-    MIN_SAMPLES: 3,
+  MIN_SAMPLES: 3,
 
-    MAX_SAMPLE_GAP: 450,
+  MAX_SAMPLE_GAP: 1000,
 
-    MAX_HAND_AGE: 450,
+  MAX_HAND_AGE: 1000,
 
-    MAX_TRACK_AGE: 1000,
+  MAX_TRACK_AGE: 1000,
 
-    MAX_ANCHOR_AGE: 350,
+  MAX_ANCHOR_AGE: 2000,
 
-    MIN_CONFIDENCE: 0.45,
+  MIN_CONFIDENCE: 0.45,
 
-    MIN_ALPHA: 0.75,
+  MIN_ALPHA: 0.75,
 
-    MAX_TRACK_SPEED: 0.06,
+  MAX_TRACK_SPEED: 0.06,
 
-    MAX_TIP_MOVEMENT: 0.025,
+  MAX_TIP_MOVEMENT: 0.045,
 
-    MAX_RELATIVE_MOVEMENT: 0.12,
+  MAX_RELATIVE_MOVEMENT: 0.18,
 
-    INDEX_MIN_ANGLE: 150,
+  INDEX_MIN_ANGLE: 140,
 
-    OTHER_FINGER_MAX_ANGLE: 155,
+  OTHER_FINGER_MAX_ANGLE: 160,
 
-    MIN_CURLED_FINGERS: 2,
+  MIN_CURLED_FINGERS: 2,
 
-    BOUNDARY_MARGIN: 0.012
+  BOUNDARY_MARGIN: 0.018
 
-  };
+};
 
   /***********************************************
    * 02｜系統狀態
