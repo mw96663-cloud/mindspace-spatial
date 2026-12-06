@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Character Control V1.0.0
+ * Mindspace Spatial Character Control V1.1.0
  *
  * STEP 3.4
  *
@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MIN_CONFIDENCE: 0.30,
 
@@ -692,69 +692,81 @@
    * 09｜解除實體綁定
    ***********************************************/
 
-  function unlink(id) {
+ function unlink(id) {
 
-    const module = getCharacterModule();
+  const module = getCharacterModule();
 
-    if (!module) return false;
+  if (!module) return false;
 
-    const character = module.getCharacter(id);
+  const character = module.getCharacter(id);
 
-    if (!character) return false;
+  if (!character) return false;
 
-    if (!character.linked) return true;
+  selectCharacter(id);
 
-    module.setLinked(id, false);
-
-    const state = getState(character);
-
-    state.mode = "FREE";
-
-    state.lastPosition = {
-
-      ...character.position
-
-    };
-
-    setAction("UNLINKED", {
-
-      characterId: String(id)
-
-    });
-
-    emit(
-
-      "mindspace:character-unlinked",
-
-      {
-
-        characterId: String(id),
-
-        roleId: character.roleId,
-
-        identity: character.identity,
-
-        position: {
-
-          ...character.position
-
-        }
-
-      }
-
-    );
-
-    console.info(
-
-      "[Mindspace Character Control] 已解除綁定",
-
-      id
-
-    );
+  if (!character.linked) {
 
     return true;
 
   }
+
+  module.setLinked(id, false);
+
+  const state = getState(character);
+
+  state.mode = "FREE";
+
+  state.lastPosition = {
+
+    ...character.position
+
+  };
+
+  setAction("UNLINKED", {
+
+    characterId: String(id)
+
+  });
+
+  emit(
+
+    "mindspace:character-unlinked",
+
+    {
+
+      characterId: String(id),
+
+      roleId: character.roleId,
+
+      identity: character.identity,
+
+      trackId: character.trackId,
+
+      trackBornAt: character.trackBornAt,
+
+      cameraSession: character.cameraSession,
+
+      position: {
+
+        ...character.position
+
+      }
+
+    }
+
+  );
+
+  console.info(
+
+    "[Mindspace Character Control] 已解除綁定",
+
+    id
+
+  );
+
+  return true;
+
+}
 
   /***********************************************
    * 10｜重新綁定原本的實體作品
@@ -844,7 +856,42 @@
 
     }
 
-    module.setLinked(id, true);
+    const occupied = module.getCharacters().some(
+
+  function(other) {
+
+    return (
+
+      String(other.id) !== String(character.id) &&
+
+      other.linked === true &&
+
+      String(other.trackId) ===
+        String(character.trackId) &&
+
+      other.trackBornAt ===
+        character.trackBornAt &&
+
+      other.cameraSession ===
+        character.cameraSession
+
+    );
+
+  }
+
+);
+
+if (occupied) {
+
+  lastError = "此實體作品已綁定其他數位角色";
+
+  return false;
+
+}
+
+module.setLinked(id, true);
+
+selectCharacter(id);
 
     const state = getState(character);
 
