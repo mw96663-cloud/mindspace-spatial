@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Character AI V1.0.0
+ * Mindspace Spatial Character AI V1.1.0
  *
  * STEP 3.2
  *
@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_QUEUE: 15,
 
@@ -842,9 +842,62 @@
 
     }
 
-    const scan = findScan(request);
+  const scan = findScan(request);
 
-    const job = {
+/***********************************************
+ * STEP 3.5.1｜首次角色生成防重複
+ ***********************************************/
+
+if (request.initialOnly === true) {
+
+  const existing = findCharacter(scan.identity);
+
+  if (existing) {
+
+    console.info(
+      "[Mindspace Character AI] 已有完整角色，不重複生成",
+      existing.id
+    );
+
+    return null;
+
+  }
+
+  const alreadyGenerating = Boolean(
+
+    activeJob &&
+
+    activeJob.scan &&
+
+    activeJob.scan.identity === scan.identity
+
+  );
+
+  const alreadyQueued = queue.some(function(item) {
+
+    return (
+
+      item.scan &&
+
+      item.scan.identity === scan.identity
+
+    );
+
+  });
+
+  if (alreadyGenerating || alreadyQueued) {
+
+    console.info(
+      "[Mindspace Character AI] 此作品已在生成佇列"
+    );
+
+    return null;
+
+  }
+
+}
+
+const job = {
 
       id: requestId,
 
