@@ -1796,17 +1796,27 @@ worldMemory: window.MindspaceSpatialEnvironment
 
           .slice(-8)
 
-          .map(function (item) {
+         .map(function (item) {
 
-            return {
+  return {
 
-              description:
+    id: item.id,
 
-                item.description.slice(0, 100)
+    description:
 
-            };
+      cleanText(item.description).slice(0, 100),
 
-          })
+    x: item.x,
+
+    y: item.y,
+
+    width: item.width,
+
+    depth: item.depth
+
+  };
+
+})
 
     }
 
