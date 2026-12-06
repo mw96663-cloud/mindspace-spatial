@@ -1,0 +1,1296 @@
+/*************************************************
+ * Mindspace Spatial Environment V1.0.0
+ *
+ * 01 真實 OpenAI 世界背景生成
+ * 02 透明環境圖層
+ * 03 世界內容累積
+ * 04 非同步生成佇列
+ * 05 世界記憶
+ * 06 全畫布背景渲染
+ * 07 保留實體積木與原有追蹤
+ *************************************************/
+
+(function () {
+
+  "use strict";
+
+  if (window.MindspaceSpatialEnvironment) return;
+
+  const CONFIG = {
+
+    VERSION: "1.0.0",
+
+    MAX_LAYERS: 30,
+
+    MAX_QUEUE: 15,
+
+    WAIT_TIMEOUT: 300000,
+
+    WAIT_INTERVAL: 250,
+
+    IMAGE_TIMEOUT: 20000,
+
+    FADE_DURATION: 1200
+
+  };
+
+  let background = null;
+
+  let running = false;
+
+  let generation = 0;
+
+  let lastError = "";
+
+  let lastStage = "IDLE";
+
+  let completedCount = 0;
+
+  let failedCount = 0;
+
+  let activeJob = null;
+
+  const layers = [];
+
+  const queue = [];
+
+  const history = [];
+
+  const acceptedRequests = new Set();
+
+  /***********************************************
+   * 01｜工具
+   ***********************************************/
+
+  function getAI() {
+
+    return window.MindspaceSpatialAI;
+
+  }
+
+  function authorized() {
+
+    const ai = getAI();
+
+    return Boolean(
+
+      ai &&
+
+      ai.isAuthorized()
+
+    );
+
+  }
+
+  function clean(value, limit = 500) {
+
+    return String(value || "")
+
+      .trim()
+
+      .slice(0, limit);
+
+  }
+
+  function clamp(value, min, max) {
+
+    return Math.max(min, Math.min(max, value));
+
+  }
+
+  function delay(ms) {
+
+    return new Promise(resolve =>
+
+      setTimeout(resolve, ms)
+
+    );
+
+  }
+
+  function emit(name, detail) {
+
+    window.dispatchEvent(
+
+      new CustomEvent(name, {
+
+        detail: detail || {}
+
+      })
+
+    );
+
+  }
+
+  function setStage(stage, extra = {}) {
+
+    lastStage = stage;
+
+    const detail = {
+
+      stage,
+
+      queueLength: queue.length,
+
+      ...extra
+
+    };
+
+    console.info(
+
+      "[Mindspace Environment]",
+
+      detail
+
+    );
+
+    emit(
+
+      "mindspace:environment-stage",
+
+      detail
+
+    );
+
+  }
+
+  /***********************************************
+   * 02｜世界記憶
+   ***********************************************/
+
+  function getMemory() {
+
+    return {
+
+      hasBackground: Boolean(background),
+
+      background: background
+
+        ? background.description
+
+        : "",
+
+      elements: layers.map(item => ({
+
+        description: item.description,
+
+        x: item.x,
+
+        y: item.y,
+
+        width: item.width
+
+      })),
+
+      recentHistory: history
+
+        .slice(-8)
+
+        .map(item => ({
+
+          description: item.description,
+
+          kind: item.kind
+
+        }))
+
+    };
+
+  }
+
+  function getPromptMemory() {
+
+    const memory = getMemory();
+
+    return JSON.stringify({
+
+      background: memory.background,
+
+      elements: memory.elements
+
+        .map(item => item.description)
+
+        .slice(-15)
+
+    }).slice(0, 1000);
+
+  }
+
+  /***********************************************
+   * 03｜圖片載入
+   ***********************************************/
+
+  function loadImage(source) {
+
+    return new Promise((resolve, reject) => {
+
+      const image = new Image();
+
+      const timer = setTimeout(() => {
+
+        image.onload = null;
+
+        image.onerror = null;
+
+        reject(new Error("世界圖片載入逾時"));
+
+      }, CONFIG.IMAGE_TIMEOUT);
+
+      image.onload = function () {
+
+        clearTimeout(timer);
+
+        resolve(image);
+
+      };
+
+      image.onerror = function () {
+
+        clearTimeout(timer);
+
+        reject(new Error("世界圖片載入失敗"));
+
+      };
+
+      image.src = source;
+
+    });
+
+  }
+
+  /***********************************************
+   * 04｜確認透明環境圖層
+   ***********************************************/
+
+  function hasTransparency(image) {
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = 128;
+
+    canvas.height = 128;
+
+    const ctx = canvas.getContext("2d", {
+
+      willReadFrequently: true
+
+    });
+
+    ctx.drawImage(image, 0, 0, 128, 128);
+
+    const pixels = ctx.getImageData(
+
+      0, 0, 128, 128
+
+    ).data;
+
+    let transparent = 0;
+
+    let visible = 0;
+
+    for (let i = 3; i < pixels.length; i += 4) {
+
+      if (pixels[i] <= 8) transparent++;
+
+      if (pixels[i] >= 64) visible++;
+
+    }
+
+    return (
+
+      transparent > 100 &&
+
+      visible > 100
+
+    );
+
+  }
+
+  /***********************************************
+   * 05｜請求有效性
+   ***********************************************/
+
+  function assertValid(job) {
+
+    if (
+
+      job.generation !== generation ||
+
+      !authorized()
+
+    ) {
+
+      const error = new Error(
+
+        "世界生成請求已取消"
+
+      );
+
+      error.cancelled = true;
+
+      throw error;
+
+    }
+
+  }
+
+  /***********************************************
+   * 06｜等待既有圖片生成通道
+   ***********************************************/
+
+  async function waitImageChannel(job) {
+
+    const startedAt = Date.now();
+
+    while (
+
+      Date.now() - startedAt <
+
+      CONFIG.WAIT_TIMEOUT
+
+    ) {
+
+      assertValid(job);
+
+      const ai = getAI();
+
+      const status = ai.getImaginationStatus();
+
+      const attachmentAI =
+
+        window.MindspaceSpatialAttachmentAI;
+
+      const attachmentStatus = attachmentAI
+
+        ? attachmentAI.getStatus()
+
+        : null;
+
+      if (
+
+        !status.imageBusy &&
+
+        !(
+
+          attachmentStatus &&
+
+          (
+
+            attachmentStatus.running ||
+
+            attachmentStatus.queueLength > 0
+
+          )
+
+        )
+
+      ) {
+
+        return;
+
+      }
+
+      await delay(CONFIG.WAIT_INTERVAL);
+
+    }
+
+    throw new Error("AI 圖片通道等待逾時");
+
+  }
+
+  /***********************************************
+   * 07｜生成完整世界提示詞
+   ***********************************************/
+
+  function buildBackgroundPrompt(job) {
+
+    return [
+
+      "Create a complete immersive landscape",
+
+      "for a children's interactive imagination world.",
+
+      "Construct scenery using recognizable",
+
+      "Plus-Plus double-cross interlocking bricks.",
+
+      "Landscape composition, edge to edge.",
+
+      "Design for a 16:9 display crop.",
+
+      "Keep important scenery inside the central",
+
+      "safe area of the landscape.",
+
+      "Use a slightly elevated 2.5D tabletop perspective.",
+
+      "Include foreground, middle ground and distance.",
+
+      "Create soft shadows and dimensional lighting.",
+
+      "Leave open space for live physical brick creations.",
+
+      "Do not recreate the physical main character.",
+
+      "No words, interface, borders or watermark.",
+
+      "Child's actual imagination:",
+
+      job.description,
+
+      "AI interpretation:",
+
+      job.imagePrompt
+
+    ].join("\n").slice(0, 3000);
+
+  }
+
+  /***********************************************
+   * 08｜生成透明環境延伸提示詞
+   ***********************************************/
+
+  function buildLayerPrompt(job) {
+
+    return [
+
+      "Generate an isolated environmental scenery asset.",
+
+      "This is scenery, not a character or body part.",
+
+      "Construct it from Plus-Plus interlocking bricks.",
+
+      "Use a genuinely transparent background.",
+
+      "Do not generate a rectangular background.",
+
+      "Do not include sky, surrounding scenery",
+
+      "or unrelated objects.",
+
+      "If the child requests a river, road or terrain,",
+
+      "create a continuous isolated terrain element.",
+
+      "Match the perspective, lighting and palette",
+
+      "of the existing world as closely as possible.",
+
+      "Existing world description:",
+
+      getPromptMemory(),
+
+      "New element requested by the child:",
+
+      job.description,
+
+      "AI interpretation:",
+
+      job.imagePrompt
+
+    ].join("\n").slice(0, 3000);
+
+  }
+
+  /***********************************************
+   * 09｜真實 OpenAI 生圖
+   ***********************************************/
+
+  async function generate(job, prompt, kind) {
+
+    await waitImageChannel(job);
+
+    assertValid(job);
+
+    const result = await getAI().generateImage(
+
+      prompt,
+
+      kind,
+
+      {
+
+        reuse: false
+
+      }
+
+    );
+
+    assertValid(job);
+
+    if (
+
+      !result ||
+
+      result.success !== true ||
+
+      result.provider !== "OpenAI" ||
+
+      result.kind !== kind ||
+
+      !result.responseId ||
+
+      !result.requestId ||
+
+      result.cached !== false ||
+
+      result.newAPIRequest !== true ||
+
+      typeof result.image !== "string" ||
+
+      !result.image.startsWith(
+
+        "data:image/png;base64,"
+
+      )
+
+    ) {
+
+      throw new Error(
+
+        "沒有取得可驗證的 OpenAI 世界圖片"
+
+      );
+
+    }
+
+    const image = await loadImage(result.image);
+
+    assertValid(job);
+
+    return {
+
+      image,
+
+      provenance: {
+
+        provider: "OpenAI",
+
+        verified: true,
+
+        responseId: result.responseId,
+
+        requestId: result.requestId,
+
+        cached: false,
+
+        generatedAt: Date.now()
+
+      }
+
+    };
+
+  }
+
+  /***********************************************
+   * 10｜場景圖層配置
+   *
+   * V1 使用通用配置，不限制場景種類。
+   ***********************************************/
+
+  function getPlacement(job) {
+
+    const placement = job.placement || {};
+
+    const index = layers.length;
+
+    const defaultPositions = [
+
+      { x: 0.22, y: 0.76 },
+
+      { x: 0.78, y: 0.72 },
+
+      { x: 0.50, y: 0.48 },
+
+      { x: 0.18, y: 0.43 },
+
+      { x: 0.82, y: 0.40 },
+
+      { x: 0.50, y: 0.84 }
+
+    ];
+
+    const fallback = defaultPositions[
+
+      index % defaultPositions.length
+
+    ];
+
+    const x = Number.isFinite(placement.x)
+
+      ? placement.x
+
+      : fallback.x;
+
+    const y = Number.isFinite(placement.y)
+
+      ? placement.y
+
+      : fallback.y;
+
+    const width = Number.isFinite(placement.width)
+
+      ? placement.width
+
+      : 0.42;
+
+    return {
+
+      x: clamp(x, 0.05, 0.95),
+
+      y: clamp(y, 0.05, 0.95),
+
+      width: clamp(width, 0.10, 1.20)
+
+    };
+
+  }
+
+  /***********************************************
+   * 11｜建立第一個世界
+   ***********************************************/
+
+  async function createBackground(job) {
+
+    setStage("GENERATING_BACKGROUND", {
+
+      description: job.description
+
+    });
+
+    const result = await generate(
+
+      job,
+
+      buildBackgroundPrompt(job),
+
+      "ENVIRONMENT"
+
+    );
+
+    assertValid(job);
+
+    background = {
+
+      id: job.id,
+
+      image: result.image,
+
+      description: job.description,
+
+      provenance: result.provenance,
+
+      createdAt: performance.now()
+
+    };
+
+    history.push({
+
+      id: job.id,
+
+      kind: "BACKGROUND",
+
+      description: job.description,
+
+      provenance: result.provenance
+
+    });
+
+  }
+
+  /***********************************************
+   * 12｜新增環境圖層
+   ***********************************************/
+
+  async function createLayer(job) {
+
+    if (layers.length >= CONFIG.MAX_LAYERS) {
+
+      throw new Error("世界圖層已達目前版本上限");
+
+    }
+
+    setStage("GENERATING_LAYER", {
+
+      description: job.description
+
+    });
+
+    // 沿用現有透明 PNG 生圖通道。
+    // 不修改原有 GAS 與 Bridge 的圖片類型。
+
+    const result = await generate(
+
+      job,
+
+      buildLayerPrompt(job),
+
+      "CREATURE"
+
+    );
+
+    assertValid(job);
+
+    if (!hasTransparency(result.image)) {
+
+      throw new Error(
+
+        "環境圖層沒有有效透明背景"
+
+      );
+
+    }
+
+    const placement = getPlacement(job);
+
+    layers.push({
+
+      id: job.id,
+
+      image: result.image,
+
+      description: job.description,
+
+      provenance: result.provenance,
+
+      x: placement.x,
+
+      y: placement.y,
+
+      width: placement.width,
+
+      createdAt: performance.now()
+
+    });
+
+    history.push({
+
+      id: job.id,
+
+      kind: "LAYER",
+
+      description: job.description,
+
+      provenance: result.provenance
+
+    });
+
+  }
+
+  /***********************************************
+   * 13｜非同步生成佇列
+   ***********************************************/
+
+  async function processQueue() {
+
+    if (running) return;
+
+    running = true;
+
+    try {
+
+      while (queue.length) {
+
+        const job = queue.shift();
+
+        activeJob = job;
+
+        try {
+
+          assertValid(job);
+
+          if (!background) {
+
+            await createBackground(job);
+
+          } else {
+
+            await createLayer(job);
+
+          }
+
+          assertValid(job);
+
+          completedCount++;
+
+          lastError = "";
+
+          setStage("COMPLETED", {
+
+            id: job.id,
+
+            description: job.description
+
+          });
+
+          emit(
+
+            "mindspace:environment-completed",
+
+            {
+
+              id: job.id,
+
+              description: job.description,
+
+              memory: getMemory()
+
+            }
+
+          );
+
+        } catch (error) {
+
+          if (!error.cancelled) {
+
+            failedCount++;
+
+            lastError = error.message;
+
+            setStage("FAILED", {
+
+              id: job.id,
+
+              message: error.message
+
+            });
+
+            emit(
+
+              "mindspace:environment-error",
+
+              {
+
+                id: job.id,
+
+                message: error.message
+
+              }
+
+            );
+
+          }
+
+        } finally {
+
+          activeJob = null;
+
+        }
+
+      }
+
+    } finally {
+
+      running = false;
+
+    }
+
+  }
+
+  /***********************************************
+   * 14｜接收真實 AI 語意結果
+   ***********************************************/
+
+  function enqueue(detail) {
+
+    if (!authorized()) return false;
+
+    const command = detail && detail.command;
+
+    if (
+
+      !command ||
+
+      command.intent !== "ENVIRONMENT" ||
+
+      command.needsImage !== true ||
+
+      detail.provider !== "OpenAI" ||
+
+      !detail.responseId ||
+
+      !detail.requestId
+
+    ) {
+
+      return false;
+
+    }
+
+    const requestKey = String(detail.responseId);
+
+    if (acceptedRequests.has(requestKey)) {
+
+      return false;
+
+    }
+
+    const description = clean(
+
+      command.description ||
+
+      (
+
+        command.environment &&
+
+        command.environment.description
+
+      ) ||
+
+      command.imagePrompt
+
+    );
+
+    const imagePrompt = clean(
+
+      command.imagePrompt,
+
+      1500
+
+    );
+
+    if (!description || !imagePrompt) {
+
+      return false;
+
+    }
+
+    if (queue.length >= CONFIG.MAX_QUEUE) {
+
+      return false;
+
+    }
+
+    acceptedRequests.add(requestKey);
+
+    queue.push({
+
+      id: crypto.randomUUID(),
+
+      generation,
+
+      description,
+
+      imagePrompt,
+
+      placement: command.environment
+
+        ? command.environment.placement
+
+        : null,
+
+      roleId: detail.roleId || null,
+
+      responseId: detail.responseId,
+
+      requestId: detail.requestId
+
+    });
+
+    setStage("QUEUED", {
+
+      description
+
+    });
+
+    processQueue();
+
+    return true;
+
+  }
+
+  /***********************************************
+   * 15｜全畫布背景繪製
+   ***********************************************/
+
+  function drawCover(ctx, image, W, H) {
+
+    const scale = Math.max(
+
+      W / image.naturalWidth,
+
+      H / image.naturalHeight
+
+    );
+
+    const width = image.naturalWidth * scale;
+
+    const height = image.naturalHeight * scale;
+
+    ctx.drawImage(
+
+      image,
+
+      (W - width) / 2,
+
+      (H - height) / 2,
+
+      width,
+
+      height
+
+    );
+
+  }
+
+  /***********************************************
+   * 16｜環境圖層繪製
+   ***********************************************/
+
+  function drawLayer(ctx, item, W, H, now) {
+
+    const width = W * item.width;
+
+    const height = width *
+
+      item.image.naturalHeight /
+
+      item.image.naturalWidth;
+
+    const alpha = clamp(
+
+      (now - item.createdAt) /
+
+      CONFIG.FADE_DURATION,
+
+      0,
+
+      1
+
+    );
+
+    ctx.save();
+
+    try {
+
+      ctx.globalAlpha = alpha;
+
+      ctx.drawImage(
+
+        item.image,
+
+        item.x * W - width / 2,
+
+        item.y * H - height,
+
+        width,
+
+        height
+
+      );
+
+    } finally {
+
+      ctx.restore();
+
+    }
+
+  }
+
+  /***********************************************
+   * 17｜世界渲染
+   ***********************************************/
+
+  function draw(ctx, W, H, now) {
+
+    if (!background) return false;
+
+    ctx.save();
+
+    try {
+
+      ctx.globalCompositeOperation = "source-over";
+
+      ctx.globalAlpha = 1;
+
+      drawCover(
+
+        ctx,
+
+        background.image,
+
+        W,
+
+        H
+
+      );
+
+      const orderedLayers = layers
+
+        .slice()
+
+        .sort((a, b) => a.y - b.y);
+
+      for (const item of orderedLayers) {
+
+        drawLayer(ctx, item, W, H, now);
+
+      }
+
+    } finally {
+
+      ctx.restore();
+
+    }
+
+    return true;
+
+  }
+
+  /***********************************************
+   * 18｜狀態診斷
+   ***********************************************/
+
+  function getStatus() {
+
+    return {
+
+      version: CONFIG.VERSION,
+
+      running,
+
+      queueLength: queue.length,
+
+      lastStage,
+
+      lastError,
+
+      completedCount,
+
+      failedCount,
+
+      hasBackground: Boolean(background),
+
+      layerCount: layers.length,
+
+      activeJob: activeJob
+
+        ? activeJob.description
+
+        : null,
+
+      background: background
+
+        ? {
+
+            description: background.description,
+
+            provenance: background.provenance
+
+          }
+
+        : null,
+
+      layers: layers.map(item => ({
+
+        id: item.id,
+
+        description: item.description,
+
+        x: item.x,
+
+        y: item.y,
+
+        width: item.width,
+
+        provenance: item.provenance
+
+      })),
+
+      memory: getMemory()
+
+    };
+
+  }
+
+  /***********************************************
+   * 19｜取消生成
+   *
+   * 不清除已完成世界。
+   ***********************************************/
+
+  function cancelPending() {
+
+    generation++;
+
+    queue.length = 0;
+
+  }
+
+  /***********************************************
+   * 20｜事件
+   ***********************************************/
+
+  window.addEventListener(
+
+    "mindspace:environment-request",
+
+    function (event) {
+
+      enqueue(event.detail);
+
+    }
+
+  );
+
+  window.addEventListener(
+
+    "mindspace:spatial-ai-auth-changed",
+
+    function (event) {
+
+      if (
+
+        event.detail &&
+
+        event.detail.authorized === false
+
+      ) {
+
+        cancelPending();
+
+      }
+
+    }
+
+  );
+
+  window.addEventListener(
+
+    "pagehide",
+
+    cancelPending
+
+  );
+
+  /***********************************************
+   * 21｜公開接口
+   ***********************************************/
+
+  window.MindspaceSpatialEnvironment = {
+
+    version: CONFIG.VERSION,
+
+    enqueue,
+
+    draw,
+
+    getMemory,
+
+    getStatus,
+
+    cancelPending
+
+  };
+
+  console.info(
+
+    "[Mindspace Environment] V" +
+
+    CONFIG.VERSION +
+
+    " 已載入"
+
+  );
+
+})();
