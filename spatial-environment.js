@@ -750,19 +750,17 @@ function buildBackgroundPrompt(job) {
 
     description: previous
 
-      ? clean(
+  ? (
 
-          previous.description +
+      previous.description +
 
-          "\n最新修改：" +
+      "\n最新修改：" +
 
-          job.description,
+      job.description
 
-          1500
+    ).slice(-1500)
 
-        )
-
-      : job.description,
+  : job.description,
 
     provenance: result.provenance,
 
@@ -1199,17 +1197,15 @@ async function updateExistingLayer(job) {
 
     target.image = croppedImage;
 
-    target.description = clean(
+   target.description = (
 
-      target.description +
+  target.description +
 
-      "\n最新修改：" +
+  "\n最新修改：" +
 
-      job.description,
+  job.description
 
-      500
-
-    );
+).slice(-500);
 
     target.provenance = result.provenance;
 
