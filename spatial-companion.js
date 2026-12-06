@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.9.0
+ * Mindspace Spatial Companion V1.9.1
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.9.0",
+    VERSION: "1.9.1",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -955,19 +955,28 @@ function requestInitialCharacter(role) {
     return false;
 
   }
+const current =
+  scanModule.getCurrentIdentity(role.id);
 
-  const cameraSession =
-    scanModule.getStatus().cameraSession;
+if (!current) {
 
-  const identity = [
+  return false;
 
-    cameraSession,
+}
 
-    track.id,
+const cameraSession =
+  current.cameraSession;
 
-    track.bornAt
+const identity =
+  current.identity;
 
-  ].join(":");
+role.scanIdentity = identity;
+
+role.trackBornAt =
+  current.trackBornAt;
+
+role.cameraSession =
+  current.cameraSession;
 
   const request = {
 
@@ -1011,12 +1020,13 @@ function requestInitialCharacter(role) {
 
   };
 
-  const scan = scanModule.getScans().find(
-    function(item) {
+ const scan =
+  scanModule.getScanByIdentity(
 
-      return item.identity === identity;
+    identity,
 
-    }
+    false
+
   );
 
   if (!scan) {
@@ -1091,7 +1101,37 @@ window.addEventListener(
       return;
 
     }
+const role = state.roles.get(
+  String(request.roleId)
+);
 
+if (
+
+  !role ||
+
+  role.scanIdentity !== scan.identity ||
+
+  role.trackBornAt !== scan.trackBornAt ||
+
+  role.cameraSession !== scan.cameraSession
+
+) {
+
+  pendingInitialCharacters.delete(
+    scan.identity
+  );
+
+  console.warn(
+
+    "[Mindspace Companion] 已取消身分不一致的角色生成",
+
+    scan.identity
+
+  );
+
+  return;
+
+}
     pendingInitialCharacters.delete(
       scan.identity
     );
