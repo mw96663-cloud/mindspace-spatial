@@ -1908,11 +1908,6 @@ if (window.MindspaceSpatialMask) {
         Tracker.getPixelTracks(W, H);
 
       cleanTrackStates();
-/***********************************************
- * STEP 3.1｜自動作品掃描
- ***********************************************/
-
-if (window.MindspaceSpatialScan) {
 
 /***********************************************
  * STEP 3.1｜自動作品掃描
