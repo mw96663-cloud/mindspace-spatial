@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.6.1
+ * Mindspace Spatial Companion V1.7.0
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.6.1",
+    VERSION: "1.7.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -662,14 +662,37 @@ function resolveCurrentRole() {
 
   clearPending("anchor-confirmed");
 
-  emit(
-    "mindspace:companion-attachment-request",
-    {
-      roleId: role.id,
-      attachment: clone(attachment),
-      source: "local"
-    }
-  );
+ /***********************************************
+ * STEP 3.2｜完整角色圖片生成
+ ***********************************************/
+
+emit(
+
+  "mindspace:character-request",
+
+  {
+
+    requestId: attachment.id,
+
+    roleId: role.id,
+
+    description:
+
+      "保留兒童原本的完整作品，加入：" +
+
+      attachment.part,
+
+    style: attachment.style,
+
+    imagePrompt: attachment.imagePrompt,
+
+    anchor: clone(attachment.anchor),
+
+    source: "confirmed-anchor"
+
+  }
+
+);
 
   reply(
     "好，我記住你指定的位置了！",
@@ -2004,6 +2027,65 @@ if (
       responseId: result.responseId,
 
       requestId: result.requestId
+
+    }
+
+  );
+
+}
+      /***********************************************
+ * STEP 3.2｜完整角色語意生成
+ ***********************************************/
+
+if (
+
+  command.intent === "CHARACTER" &&
+
+  command.needsImage === true &&
+
+  role &&
+
+  result.success === true &&
+
+  result.provider === "OpenAI" &&
+
+  result.responseId &&
+
+  result.requestId
+
+) {
+
+  if (!window.MindspaceSpatialCharacterAI) {
+
+    throw new Error("完整角色生成模組尚未載入");
+
+  }
+
+  emit(
+
+    "mindspace:character-request",
+
+    {
+
+      requestId: result.responseId,
+
+      roleId: role.id,
+
+      description: cleanText(
+
+        command.description || value
+
+      ),
+
+      imagePrompt: cleanText(
+
+        command.imagePrompt
+
+      ),
+
+      source: "OpenAI",
+
+      responseId: result.responseId
 
     }
 
