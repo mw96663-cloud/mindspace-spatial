@@ -229,15 +229,43 @@ const CONFIG = {
 
   }
 
-  function reject(reason) {
+ function reject(reason) {
 
-    state.status = reason;
+  state.status = reason;
 
-    clearAnchor(reason);
+  const now = Date.now();
 
-    return null;
+  // 暫時辨識不到手指時，
+  // 不直接清除已完成的定位。
+
+  if (
+
+    candidate &&
+
+    now - candidate.lastSampleAt >
+      CONFIG.MAX_SAMPLE_GAP
+
+  ) {
+
+    candidate = null;
+
+    lastHandSampleAt = 0;
 
   }
+
+  // 保留最後成功定位的 anchor。
+  // 攝影機切換、明確重置與新需求，
+  // 仍由原本的 clearAnchor 處理。
+
+  if (anchor) {
+
+    state.status = "ANCHOR_HELD";
+
+  }
+
+  return null;
+
+}
 
   /***********************************************
    * 05｜確認攝影機與必要模組
@@ -1188,7 +1216,10 @@ const CONFIG = {
 
     ) {
 
-      clearAnchor("NEW_CANDIDATE");
+     // 保留最後有效的定位光圈。
+// 等新位置穩定後再更新 anchor。
+
+candidate = null;
 
       lastHandSampleAt = hand.detectedAt;
 
@@ -1307,151 +1338,70 @@ const CONFIG = {
    * 不將背景配對視為兒童確認。
    ***********************************************/
 
-  function getAnchor() {
+ function getAnchor() {
 
-    if (
+  if (
 
-      !anchor ||
+    !anchor ||
 
-      !canRun() ||
+    !canRun() ||
 
-      !state.running ||
+    !state.running
 
-      getVideo().srcObject !== sourceStream ||
+  ) {
 
-      getVideo().videoWidth !== sourceWidth ||
-
-      getVideo().videoHeight !== sourceHeight ||
-
-      anchor.cameraSession !== cameraSession ||
-
-      Date.now() - anchor.updatedAt >
-
-        CONFIG.MAX_ANCHOR_AGE ||
-
-      Date.now() - anchor.detectedAt >
-
-        CONFIG.MAX_HAND_AGE
-
-    ) {
-
-      return null;
-
-    }
-
-    const tracks = getVisibleTracks();
-
-    const track = tracks.find(
-
-      function (item) {
-
-        return (
-
-          item.id === anchor.trackId &&
-
-          item.bornAt === anchor.trackBornAt
-
-        );
-
-      }
-
-    );
-
-    if (
-
-      !track ||
-
-      track.speed > CONFIG.MAX_TRACK_SPEED ||
-
-      !hasFreshTracks(Date.now())
-
-    ) {
-
-      return null;
-
-    }
-
-    const hands = getFreshHands(Date.now())
-
-      .filter(isPointing);
-
-    if (hands.length !== 1) {
-
-      return null;
-
-    }
-
-    const hand = hands[0];
-
-    if (
-
-      hand.index !== anchor.handIndex ||
-
-      hand.handedness !== anchor.handedness ||
-
-      !candidate ||
-
-      distance(
-
-        candidate.initialTip,
-
-        hand.indexTip
-
-      ) > CONFIG.MAX_TIP_MOVEMENT
-
-    ) {
-
-      return null;
-
-    }
-
-    const match = matchTrack(
-
-      hand.indexTip,
-
-      tracks
-
-    );
-
-    if (
-
-      !match.success ||
-
-      match.track.id !== anchor.trackId
-
-    ) {
-
-      return null;
-
-    }
-
-    const relative = relativePosition(
-
-      hand.indexTip,
-
-      match.bounds
-
-    );
-
-    if (
-
-      Math.hypot(
-
-        relative.u - anchor.u,
-
-        relative.v - anchor.v
-
-      ) > CONFIG.MAX_RELATIVE_MOVEMENT
-
-    ) {
-
-      return null;
-
-    }
-
-    return clone(anchor);
+    return null;
 
   }
+
+  const video = getVideo();
+
+  if (
+
+    !video ||
+
+    video.srcObject !== sourceStream ||
+
+    video.videoWidth !== sourceWidth ||
+
+    video.videoHeight !== sourceHeight ||
+
+    anchor.cameraSession !== cameraSession
+
+  ) {
+
+    return null;
+
+  }
+
+  // 使用既有定位解析功能，
+  // 確認仍然是同一個實體作品。
+
+  const resolved = resolvePosition(anchor);
+
+  if (!resolved) {
+
+    // 暫時找不到作品時不刪除定位。
+    // 等原本的作品重新被辨識後恢復。
+
+    return null;
+
+  }
+
+  // 保留原始定位身分及相對座標，
+  // 只更新目前畫面上的顯示位置。
+
+  return Object.assign(
+
+    {},
+
+    clone(anchor),
+
+    resolved
+
+  );
+
+}
 
   /***********************************************
    * 21｜取得作品相對定位的目前畫面座標
