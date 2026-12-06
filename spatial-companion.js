@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.6.0
+ * Mindspace Spatial Companion V1.6.1
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.6.0",
+    VERSION: "1.6.1",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
