@@ -1027,13 +1027,15 @@ function getCurrentIdentity(trackId) {
 
   }
 
-  const track = tracker.getPixelTracks(
+  const tracks = tracker.getPixelTracks(
 
     sourceWidth,
 
     sourceHeight
 
-  ).find(function(item) {
+  );
+
+  const track = tracks.find(function(item) {
 
     return (
 
