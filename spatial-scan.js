@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Scan V1.0.0
+ * Mindspace Spatial Scan V1.1.0
  *
  * STEP 3.1
  *
@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     UPDATE_INTERVAL: 100,
 
@@ -964,73 +964,208 @@
 
   }
 
+/***********************************************
+ * V1.1｜完整掃描身分查詢
+ ***********************************************/
 
-  function getScanForRole(
+function getScanByIdentity(
+  identity,
+  includeImages = false
+) {
 
-    roleId,
+  const value = String(identity || "");
 
-    includeImages = false
+  if (!value) {
 
-  ) {
-
-    const items = Array.from(
-
-      scans.values()
-
-    ).reverse();
-
-    const item = items.find(
-
-      entry =>
-
-        entry.roleId === String(roleId) &&
-
-        entry.cameraSession === cameraSession
-
-    );
-
-    return serialize(item, includeImages);
+    return null;
 
   }
 
+  const items = Array.from(
+    scans.values()
+  ).reverse();
+
+  const item = items.find(function(entry) {
+
+    return entry.identity === value;
+
+  });
+
+  return serialize(item, includeImages);
+
+}
+
+
+/***********************************************
+ * 取得目前實體作品的完整身分
+ ***********************************************/
+
+function getCurrentIdentity(trackId) {
+
+  const tracker = getTracker();
+
+  if (!tracker || !sourceStream) {
+
+    return null;
+
+  }
+
+  const track = tracker.getTracks().find(
+    function(item) {
+
+      return (
+
+        String(item.id) === String(trackId) &&
+
+        validTrack(item)
+
+      );
+
+    }
+  );
+
+  if (!track) {
+
+    return null;
+
+  }
+
+  return {
+
+    identity: identityOf(track),
+
+    roleId: String(track.id),
+
+    trackId: track.id,
+
+    trackBornAt: track.bornAt,
+
+    cameraSession: cameraSession
+
+  };
+
+}
+
+
+/***********************************************
+ * 取得目前實體作品對應的掃描圖片
+ ***********************************************/
+
+function getScanForCurrentTrack(
+  trackId,
+  includeImages = false
+) {
+
+  const current =
+    getCurrentIdentity(trackId);
+
+  if (!current) {
+
+    return null;
+
+  }
+
+  return getScanByIdentity(
+
+    current.identity,
+
+    includeImages
+
+  );
+
+}
+function getScanForRole(
+
+  roleId,
+
+  includeImages = false
+
+) {
+
+  return getScanForCurrentTrack(
+
+    roleId,
+
+    includeImages
+
+  );
+
+}
 
   /***********************************************
    * 12｜允許同一作品重新掃描
    ***********************************************/
 
-  function requestRescan(scanId) {
+function requestRescan(scanId) {
 
-    const item = scans.get(String(scanId));
+  const item = scans.get(
+    String(scanId)
+  );
 
-    if (!item) return false;
+  if (!item) {
 
-    if (
-
-      item.cameraSession !== cameraSession
-
-    ) {
-
-      return false;
-
-    }
-
-    scannedIdentities.delete(item.identity);
-
-    candidates.delete(item.identity);
-
-    retryTimes.delete(item.identity);
-
-    setStage("RESCAN_REQUESTED", {
-
-      scanId: item.id,
-
-      roleId: item.roleId
-
-    });
-
-    return true;
+    return false;
 
   }
+
+  if (
+
+    item.cameraSession !== cameraSession
+
+  ) {
+
+    return false;
+
+  }
+
+  const current =
+    getCurrentIdentity(item.trackId);
+
+  if (
+
+    !current ||
+
+    current.identity !== item.identity ||
+
+    current.trackBornAt !== item.trackBornAt
+
+  ) {
+
+    console.warn(
+
+      "[Mindspace Scan] 重新掃描已取消，實體作品身分不同",
+
+      item.identity
+
+    );
+
+    return false;
+
+  }
+
+  scannedIdentities.delete(item.identity);
+
+  candidates.delete(item.identity);
+
+  retryTimes.delete(item.identity);
+
+  setStage("RESCAN_REQUESTED", {
+
+    scanId: item.id,
+
+    roleId: item.roleId,
+
+    identity: item.identity,
+
+    trackBornAt: item.trackBornAt,
+
+    cameraSession: item.cameraSession
+
+  });
+
+  return true;
+
+}
 
 
   /***********************************************
@@ -1192,41 +1327,34 @@
    * 16｜公開模組
    ***********************************************/
 
-  window.MindspaceSpatialScan = {
+ window.MindspaceSpatialScan = {
 
-    version: CONFIG.VERSION,
+  version: CONFIG.VERSION,
 
-    start,
+  start,
 
-    stop,
+  stop,
 
-    reset,
+  reset,
 
-    update,
+  update,
 
-    getScan,
+  getScan,
 
-    getLatestScan,
+  getLatestScan,
 
-    getScans,
+  getScans,
 
-    getScanForRole,
+  getScanForRole,
 
-    requestRescan,
+  getScanByIdentity,
 
-    getStatus
+  getCurrentIdentity,
 
-  };
+  getScanForCurrentTrack,
 
+  requestRescan,
 
-  console.log(
+  getStatus
 
-    "[Mindspace Scan] V" +
-
-    CONFIG.VERSION +
-
-    " Ready"
-
-  );
-
-})();
+};
