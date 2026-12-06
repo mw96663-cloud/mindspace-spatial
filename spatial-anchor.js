@@ -229,14 +229,11 @@ const CONFIG = {
 
   }
 
- function reject(reason) {
+function reject(reason) {
 
   state.status = reason;
 
   const now = Date.now();
-
-  // 暫時辨識不到手指時，
-  // 不直接清除已完成的定位。
 
   if (
 
@@ -249,19 +246,11 @@ const CONFIG = {
 
     candidate = null;
 
-    lastHandSampleAt = 0;
-
   }
 
-  // 保留最後成功定位的 anchor。
-  // 攝影機切換、明確重置與新需求，
-  // 仍由原本的 clearAnchor 處理。
-
-  if (anchor) {
-
-    state.status = "ANCHOR_HELD";
-
-  }
+  // 保留最後有效定位。
+  // 不覆蓋真正的失敗原因。
+  // Bridge 仍然可以判斷多手或多作品配對錯誤。
 
   return null;
 
@@ -302,12 +291,9 @@ const CONFIG = {
       !ai.isAuthorized() ||
 
       !world.getStatus().running ||
+!tracker.getStatus().running ||
 
-      !tracker.getStatus().running ||
-
-      !hand.getStatus().running ||
-
-      !video.srcObject ||
+!video.srcObject ||
 
       video.paused ||
 
@@ -1376,7 +1362,52 @@ candidate = null;
 
   // 使用既有定位解析功能，
   // 確認仍然是同一個實體作品。
+  // 如果兒童正在重新指定位置，
+// 而新位置與原本位置差異明顯，
+// 暫時不允許確認舊位置。
 
+if (
+
+  candidate &&
+
+  Date.now() - candidate.lastSampleAt <=
+    CONFIG.MAX_SAMPLE_GAP
+
+) {
+
+  const sameCreation =
+
+    candidate.trackId === anchor.trackId &&
+
+    candidate.trackBornAt === anchor.trackBornAt;
+
+  const positionDifference = Math.hypot(
+
+    candidate.u - anchor.u,
+
+    candidate.v - anchor.v
+
+  );
+
+  if (
+
+    !sameCreation ||
+
+    (
+
+      state.status === "HOLDING" &&
+
+      positionDifference > 0.18
+
+    )
+
+  ) {
+
+    return null;
+
+  }
+
+}
   const resolved = resolvePosition(anchor);
 
   if (!resolved) {
@@ -1411,103 +1442,133 @@ candidate = null;
    * 不支援真正的旋轉追蹤。
    ***********************************************/
 
-  function resolvePosition(reference) {
+function resolvePosition(reference) {
 
-    if (
+  if (
 
-      !reference ||
+    !reference ||
 
-      !canRun() ||
+    !canRun() ||
 
-      getVideo().srcObject !== sourceStream ||
+    getVideo().srcObject !== sourceStream ||
 
-      getVideo().videoWidth !== sourceWidth ||
+    getVideo().videoWidth !== sourceWidth ||
 
-      getVideo().videoHeight !== sourceHeight ||
+    getVideo().videoHeight !== sourceHeight ||
 
-      reference.cameraSession !== cameraSession ||
+    reference.cameraSession !== cameraSession ||
 
-      !Number.isFinite(reference.u) ||
+    !Number.isFinite(reference.u) ||
 
-      !Number.isFinite(reference.v) ||
+    !Number.isFinite(reference.v) ||
 
-      reference.u < 0 ||
+    reference.u < 0 ||
 
-      reference.u > 1 ||
+    reference.u > 1 ||
 
-      reference.v < 0 ||
+    reference.v < 0 ||
 
-      reference.v > 1
+    reference.v > 1
 
-    ) {
+  ) {
 
-      return null;
-
-    }
-
-    const track = getVisibleTracks().find(
-
-      function (item) {
-
-        return (
-
-          item.id === reference.trackId &&
-
-          item.bornAt === reference.trackBornAt
-
-        );
-
-      }
-
-    );
-
-    if (!track || !hasFreshTracks(Date.now())) {
-
-      return null;
-
-    }
-
-    const bounds = getBounds(track);
-
-    const x = bounds.left +
-
-      reference.u * bounds.width;
-
-    const y = bounds.top +
-
-      reference.v * bounds.height;
-
-    const output =
-
-      document.getElementById("output");
-
-    return {
-
-      trackId: track.id,
-
-      x: x,
-
-      y: y,
-
-      u: reference.u,
-
-      v: reference.v,
-
-      pixelX: x * (
-
-        output ? output.width : sourceWidth
-
-      ),
-
-      pixelY: y * (
-
-        output ? output.height : sourceHeight
-
-      )
-
-    };
+    return null;
 
   }
+
+  const track = getVisibleTracks().find(
+
+    function (item) {
+
+      return (
+
+        item.id === reference.trackId &&
+
+        item.bornAt === reference.trackBornAt
+
+      );
+
+    }
+
+  );
+
+  if (
+
+    !track ||
+
+    !hasFreshTracks(Date.now())
+
+  ) {
+
+    return null;
+
+  }
+
+  const bounds = getBounds(track);
+
+  const x =
+
+    bounds.left +
+
+    reference.u * bounds.width;
+
+  const y =
+
+    bounds.top +
+
+    reference.v * bounds.height;
+
+  const output =
+
+    document.getElementById("output");
+
+  return {
+
+    trackId: track.id,
+
+    trackBornAt: track.bornAt,
+
+    roleId: String(track.id),
+
+    cameraSession: cameraSession,
+
+    x: x,
+
+    y: y,
+
+    u: reference.u,
+
+    v: reference.v,
+
+    pixelX: x * (
+
+      output ? output.width : sourceWidth
+
+    ),
+
+    pixelY: y * (
+
+      output ? output.height : sourceHeight
+
+    ),
+
+    bounds: {
+
+      x: bounds.left,
+
+      y: bounds.top,
+
+      width: bounds.width,
+
+      height: bounds.height
+
+    },
+
+    confidence: track.confidence
+
+  };
+
+}
 
   /***********************************************
    * 22｜取得候選定位資訊
