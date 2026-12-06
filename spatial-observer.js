@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.4.0",
+  VERSION: "1.5.0",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -37,17 +37,17 @@ const CONFIG = {
   FRAME_TIMEOUT: 2500,
   MAX_RECORDS: 150,
 
-  FIRST_GUIDE_DELAY: 8000,
-  LONG_GUIDE_DELAY: 20000,
-  ANCHOR_GUIDE_DELAY: 30000,
+  FIRST_GUIDE_DELAY: 15000,
+  LONG_GUIDE_DELAY: 45000,
+  ANCHOR_GUIDE_DELAY: 45000,
 
   QUESTION_INTERVAL: 3000,
   NAME_DELAY: 1500,
- ERROR_RETRY_DELAY: 5000,
+ ERROR_RETRY_DELAY: 30000,
 
-VISION_MIN_INTERVAL: 10000,
-VISION_REFRESH_INTERVAL: 20000,
-VISION_RETRY_INTERVAL: 15000,
+VISION_MIN_INTERVAL: 20000,
+VISION_REFRESH_INTERVAL: 60000,
+VISION_RETRY_INTERVAL: 60000,
 
 // 近期視覺觀察有效時間
 VISION_MAX_AGE: 45000,
@@ -662,8 +662,143 @@ function getVisionContext() {
 /***********************************************
  * V1.4｜真實 OpenAI 持續視覺觀察
  ***********************************************/
+/***********************************************
+ * STEP 3.7｜兒童主動創作優先
+ ***********************************************/
 
+function hasActiveCreationJobs() {
+
+  const modules = [
+
+    window.MindspaceSpatialCharacterAI,
+
+    window.MindspaceSpatialEnvironment,
+
+    window.MindspaceSpatialAttachmentAI,
+
+    window.MindspaceSpatialEnvironmentLayout
+
+  ];
+
+  return modules.some(function(module) {
+
+    if (
+
+      !module ||
+
+      typeof module.getStatus !== "function"
+
+    ) {
+
+      return false;
+
+    }
+
+    const status = module.getStatus();
+
+    return Boolean(
+
+      status &&
+
+      (
+
+        status.running ||
+
+        status.activeJob ||
+
+        Number(status.queueLength || 0) > 0
+
+      )
+
+    );
+
+  });
+
+}
+
+function autonomousAIAllowed(channel) {
+
+  const ai = getAI();
+
+  if (
+
+    !ai ||
+
+    !ai.isAuthorized()
+
+  ) {
+
+    return false;
+
+  }
+
+  if (hasActiveCreationJobs()) {
+
+    return false;
+
+  }
+
+  const status = ai.getImaginationStatus();
+
+  if (
+
+    status.textQuotaBlocked ||
+
+    status.textBusy ||
+
+    status.imageBusy ||
+
+    status.visionBusy
+
+  ) {
+
+    return false;
+
+  }
+
+  if (
+
+    channel === "vision" &&
+
+    status.visionQuotaBlocked
+
+  ) {
+
+    return false;
+
+  }
+
+  const voice = getVoice();
+
+  if (voice) {
+
+    const voiceStatus = voice.getStatus();
+
+    if (
+
+      voiceStatus.thinking ||
+
+      voiceStatus.speaking ||
+
+      Number(voiceStatus.queuedSpeech || 0) > 0
+
+    ) {
+
+      return false;
+
+    }
+
+  }
+
+  return true;
+
+}
 async function observeVisionAutomatically() {
+ if (!autonomousAIAllowed("vision")) {
+
+  return;
+
+}
 /***********************************************
  * STEP 2.3.4
  *
@@ -1465,7 +1600,11 @@ function clone(value) {
   /***********************************************
    * 判斷是否適合開口
    ***********************************************/
+if (!autonomousAIAllowed("text")) {
 
+  return false;
+
+}
 function canGuide() {
 
   const voice = getVoice();
@@ -1783,10 +1922,19 @@ state.lastGuideAttemptAt = 0;
    * 沒有回答時，自主延伸下一句
    ***********************************************/
 
- async function guideSilence() {
+async function guideSilence() {
 
   if (!canGuide()) return;
 
+  // 同一段沉默期間最多主動引導兩次。
+  // 兒童重新說話或切換創作對象後，
+  // 由既有事件恢復引導次數。
+
+  if (state.silenceCount >= 2) {
+
+    return;
+
+  }
   const companion = getCompanion();
 
   const status = companion.getStatus();
