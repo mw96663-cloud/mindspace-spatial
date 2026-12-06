@@ -2684,23 +2684,10 @@ if (
 
   );
 
-}function getLatestVision() {
+}
 
-  const observer = window.MindspaceSpatialObserver;
-
-  if (
-
-    !observer ||
-
-    typeof observer.getVisionContext !== "function"
-
-  ) {
-
-    return null;
-
-  }
-  const observer =
-    window.MindspaceSpatialObserver;
+const observer =
+  window.MindspaceSpatialObserver;
 
   if (
     observer &&
