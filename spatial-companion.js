@@ -2,7 +2,7 @@
 "use strict";
 
 /*************************************************
- * Mindspace Spatial Companion V1.5.0
+ * Mindspace Spatial Companion V1.6.0
  *
  * 自主觀察式 AI 陪玩姊姊
  *
@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.5.0",
+    VERSION: "1.6.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -730,7 +730,53 @@ function getLatestVision() {
     const context = {
 
       mode: "proactive-companion",
+worldMemory: window.MindspaceSpatialEnvironment
 
+  ? {
+
+      hasBackground:
+
+        window.MindspaceSpatialEnvironment
+
+          .getMemory().hasBackground,
+
+      background:
+
+        window.MindspaceSpatialEnvironment
+
+          .getMemory().background.slice(0, 300),
+
+      elements:
+
+        window.MindspaceSpatialEnvironment
+
+          .getMemory().elements
+
+          .slice(-8)
+
+          .map(function (item) {
+
+            return {
+
+              description:
+
+                item.description.slice(0, 100)
+
+            };
+
+          })
+
+    }
+
+  : {
+
+      hasBackground: false,
+
+      background: "",
+
+      elements: []
+
+    },
       activeRoleId: state.activeRoleId,
 
       activeRole: role ? {
@@ -1908,7 +1954,69 @@ if (command.intent === "ATTACHMENT") {
           role.progress.story = true;
         }
       }
+     /***********************************************
+ * STEP 2.5｜真實 AI 世界生成
+ ***********************************************/
 
+if (
+
+  command.intent === "ENVIRONMENT" &&
+
+  command.needsImage === true
+
+) {
+
+  if (
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    !result.responseId ||
+
+    !result.requestId
+
+  ) {
+
+    throw new Error(
+
+      "沒有取得可驗證的 OpenAI 環境指令"
+
+    );
+
+  }
+
+  if (!window.MindspaceSpatialEnvironment) {
+
+    throw new Error(
+
+      "世界生成模組尚未載入"
+
+    );
+
+  }
+
+  emit(
+
+    "mindspace:environment-request",
+
+    {
+
+      roleId: roleId,
+
+      command: clone(command),
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId
+
+    }
+
+  );
+
+}
       // 保留原本真實 AI 創作指令事件。
 
       emit("mindspace:companion-command", {
