@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Environment V1.0.0
+ * Mindspace Spatial Environment V1.1.0
  *
  * 01 真實 OpenAI 世界背景生成
  * 02 透明環境圖層
@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_LAYERS: 30,
 
@@ -702,80 +702,189 @@
    * 12｜新增環境圖層
    ***********************************************/
 
-  async function createLayer(job) {
+ async function createLayer(job) {
 
-    if (layers.length >= CONFIG.MAX_LAYERS) {
+  if (layers.length >= CONFIG.MAX_LAYERS) {
 
-      throw new Error("世界圖層已達目前版本上限");
+    throw new Error(
 
-    }
-
-    setStage("GENERATING_LAYER", {
-
-      description: job.description
-
-    });
-
-    // 沿用現有透明 PNG 生圖通道。
-    // 不修改原有 GAS 與 Bridge 的圖片類型。
-
-    const result = await generate(
-
-      job,
-
-      buildLayerPrompt(job),
-
-      "CREATURE"
+      "世界圖層已達目前版本上限"
 
     );
 
-    assertValid(job);
+  }
 
-    if (!hasTransparency(result.image)) {
+  const layout =
 
-      throw new Error(
+    window.MindspaceSpatialEnvironmentLayout;
 
-        "環境圖層沒有有效透明背景"
+  if (!layout) {
 
-      );
+    throw new Error("智慧場景配置模組尚未載入");
+
+  }
+
+  /***********************************************
+   * 01｜真實分析既有世界
+   ***********************************************/
+
+  setStage("ANALYZING_WORLD", {
+
+    description: job.description
+
+  });
+
+  const plan = await layout.analyze(
+
+    job,
+
+    function () {
+
+      assertValid(job);
 
     }
 
-    const placement = getPlacement(job);
+  );
 
-    layers.push({
+  assertValid(job);
 
-      id: job.id,
+  if (
 
-      image: result.image,
+    !plan ||
 
-      description: job.description,
+    !plan.provenance ||
 
-      provenance: result.provenance,
+    plan.provenance.verified !== true ||
 
-      x: placement.x,
+    plan.provenance.provider !== "OpenAI"
 
-      y: placement.y,
+  ) {
 
-      width: placement.width,
-
-      createdAt: performance.now()
-
-    });
-
-    history.push({
-
-      id: job.id,
-
-      kind: "LAYER",
-
-      description: job.description,
-
-      provenance: result.provenance
-
-    });
+    throw new Error("未取得真實 AI 場景配置");
 
   }
+
+  /***********************************************
+   * 02｜依照世界分析結果生成素材
+   ***********************************************/
+
+  setStage("GENERATING_LAYER", {
+
+    description: job.description,
+
+    placement: plan.placement
+
+  });
+
+  const prompt = [
+
+    "Generate an isolated environmental scenery asset.",
+
+    "Create ONLY the requested Plus-Plus scenery.",
+
+    "Use a genuinely transparent background.",
+
+    "Match the analyzed world perspective, lighting and palette.",
+
+    "Do not include a complete rectangular landscape.",
+
+    "Do not generate unrelated scenery or characters.",
+
+    "Child's requested creation:",
+
+    job.description,
+
+    "OpenAI visual scene analysis:",
+
+    plan.imagePrompt
+
+  ].join("\n").slice(0, 3000);
+
+  const result = await generate(
+
+    job,
+
+    prompt,
+
+    "CREATURE"
+
+  );
+
+  assertValid(job);
+
+  if (!hasTransparency(result.image)) {
+
+    throw new Error(
+
+      "環境圖層沒有有效透明背景"
+
+    );
+
+  }
+
+  /***********************************************
+   * 03｜修整透明輪廓
+   ***********************************************/
+
+  const croppedImage =
+
+    layout.cropTransparentImage(
+
+      result.image
+
+    );
+
+  const placement = plan.placement;
+
+  assertValid(job);
+
+  /***********************************************
+   * 04｜保留原有世界並新增圖層
+   ***********************************************/
+
+  layers.push({
+
+    id: job.id,
+
+    image: croppedImage,
+
+    description: job.description,
+
+    provenance: result.provenance,
+
+    layoutProvenance: plan.provenance,
+
+    reasoning: plan.reasoning,
+
+    placement: placement,
+
+    x: placement.x,
+
+    y: placement.y,
+
+    width: placement.width,
+
+    depth: placement.depth,
+
+    createdAt: performance.now()
+
+  });
+
+  history.push({
+
+    id: job.id,
+
+    kind: "LAYER",
+
+    description: job.description,
+
+    provenance: result.provenance,
+
+    layoutProvenance: plan.provenance
+
+  });
+
+}
 
   /***********************************************
    * 13｜非同步生成佇列
@@ -1037,55 +1146,33 @@
    * 16｜環境圖層繪製
    ***********************************************/
 
-  function drawLayer(ctx, item, W, H, now) {
+ function drawLayer(ctx, item, W, H, now) {
 
-    const width = W * item.width;
+  const layout =
 
-    const height = width *
+    window.MindspaceSpatialEnvironmentLayout;
 
-      item.image.naturalHeight /
+  if (!layout || !item.placement) {
 
-      item.image.naturalWidth;
-
-    const alpha = clamp(
-
-      (now - item.createdAt) /
-
-      CONFIG.FADE_DURATION,
-
-      0,
-
-      1
-
-    );
-
-    ctx.save();
-
-    try {
-
-      ctx.globalAlpha = alpha;
-
-      ctx.drawImage(
-
-        item.image,
-
-        item.x * W - width / 2,
-
-        item.y * H - height,
-
-        width,
-
-        height
-
-      );
-
-    } finally {
-
-      ctx.restore();
-
-    }
+    return;
 
   }
+
+  layout.drawLayer(
+
+    ctx,
+
+    item,
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+}
 
   /***********************************************
    * 17｜世界渲染
@@ -1119,8 +1206,23 @@
 
         .slice()
 
-        .sort((a, b) => a.y - b.y);
+       .sort((a, b) => {
 
+  const depthA = Number.isFinite(a.depth)
+
+    ? a.depth
+
+    : a.y;
+
+  const depthB = Number.isFinite(b.depth)
+
+    ? b.depth
+
+    : b.y;
+
+  return depthA - depthB;
+
+});
       for (const item of orderedLayers) {
 
         drawLayer(ctx, item, W, H, now);
@@ -1181,21 +1283,29 @@
 
         : null,
 
-      layers: layers.map(item => ({
+     layers: layers.map(item => ({
 
-        id: item.id,
+  id: item.id,
 
-        description: item.description,
+  description: item.description,
 
-        x: item.x,
+  x: item.x,
 
-        y: item.y,
+  y: item.y,
 
-        width: item.width,
+  width: item.width,
 
-        provenance: item.provenance
+  depth: item.depth,
 
-      })),
+  placement: item.placement,
+
+  reasoning: item.reasoning,
+
+  provenance: item.provenance,
+
+  layoutProvenance: item.layoutProvenance
+
+})),
 
       memory: getMemory()
 
