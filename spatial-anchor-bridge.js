@@ -164,113 +164,187 @@ const CONFIG = {
     );
   }
 
-  function collect() {
+function collect() {
 
-    if (
-      !state.enabled ||
-      !authorized() ||
-      document.hidden
-    ) {
-      clear("UNAVAILABLE");
-      return;
-    }
+  if (
 
-    if (!request) return;
+    !state.enabled ||
 
-    const pending = getPending();
+    !authorized()
 
-    if (!requestMatches(pending)) {
-      clear("PENDING_CHANGED");
-      return;
-    }
+  ) {
 
-    const now = Date.now();
+    clear("UNAVAILABLE");
 
-    if (
-      now - request.createdAt >
-        CONFIG.REQUEST_TIMEOUT
-    ) {
-      const companion = getCompanion();
+    return;
 
-      companion.clearPending(
-        "anchor-timeout"
-      );
-
-      clear("TIMEOUT");
-      return;
-    }
-
-    const anchorModule = getAnchorModule();
-
-    if (!anchorModule) return;
-
-    const status = anchorModule.getStatus();
-
-    if (
-      !status.running ||
-      status.cameraSession !==
-        request.cameraSession
-    ) {
-      clear("CAMERA_CHANGED");
-
-      getCompanion().clearPending(
-        "camera-changed"
-      );
-
-      return;
-    }
-
-    pruneHistory(now);
-
-    // 若出現其他作品或多手模糊配對，
-    // 不沿用之前的定位紀錄。
-    if (
-      status.status === "AMBIGUOUS_HAND" ||
-      status.status === "AMBIGUOUS_TRACK" ||
-      status.status === "CREATION_MOVING"
-    ) {
-      history = [];
-      speechSnapshot = null;
-      state.lastReason = status.status;
-      return;
-    }
-
-    const anchor = anchorModule.getAnchor();
-
-    if (!anchor) return;
-
-    if (
-      anchor.cameraSession !==
-        request.cameraSession ||
-      anchor.detectedAt <
-        request.collectAfter
-    ) return;
-
-    if (
-      String(anchor.roleId) !==
-        request.roleId
-    ) {
-      history = [];
-      speechSnapshot = null;
-      state.lastReason = "WRONG_CREATION";
-      return;
-    }
-
-    const previous = history[
-      history.length - 1
-    ];
-
-    if (
-      previous &&
-      previous.updatedAt === anchor.updatedAt
-    ) return;
-
-    history.push(clone(anchor));
-
-    pruneHistory(now);
-
-    state.lastReason = "POINTING_READY";
   }
+
+  // 暫時切換頁面時，不清除創作需求。
+
+  if (document.hidden) return;
+
+  const pending = getPending();
+
+  if (!pending) {
+
+    clear("NO_PENDING");
+
+    return;
+
+  }
+
+  // 定位請求意外中斷時，
+  // 從原本的創作需求恢復。
+
+  if (!requestMatches(pending)) {
+
+    onRequest({
+
+      detail: pending
+
+    });
+
+  }
+
+  if (!request) return;
+
+  const anchorModule = getAnchorModule();
+
+  if (!anchorModule) return;
+
+  const status = anchorModule.getStatus();
+
+  // 攝影機暫時停止時保留需求。
+
+  if (!status.running) {
+
+    state.lastReason = "WAITING_CAMERA";
+
+    return;
+
+  }
+
+  // 攝影機工作階段改變時，
+  // 舊位置不可繼續使用，
+  // 但保留兒童的創作需求。
+
+  if (
+
+    status.cameraSession !==
+      request.cameraSession
+
+  ) {
+
+    request.cameraSession =
+      status.cameraSession;
+
+    request.collectAfter = Date.now();
+
+    history = [];
+
+    speechSnapshot = null;
+
+    anchorModule.clear();
+
+    state.lastReason = "CAMERA_RECONNECTED";
+
+    return;
+
+  }
+
+  // 手部或積木暫時辨識不穩定，
+  // 不直接清空已取得的位置。
+
+  if (
+
+    status.status === "AMBIGUOUS_HAND" ||
+
+    status.status === "AMBIGUOUS_TRACK" ||
+
+    status.status === "CREATION_MOVING"
+
+  ) {
+
+    state.lastReason = status.status;
+
+    return;
+
+  }
+
+  const anchor = anchorModule.getAnchor();
+
+  if (!anchor) {
+
+    state.lastReason = history.length
+
+      ? "POSITION_HELD"
+
+      : "WAITING_POINTING";
+
+    return;
+
+  }
+
+  // 僅接受目前攝影機工作階段
+  // 與目前創作需求的定位。
+
+  if (
+
+    anchor.cameraSession !==
+      request.cameraSession ||
+
+    anchor.detectedAt <
+      request.collectAfter
+
+  ) return;
+
+  // 不允許將其他積木的位置
+  // 誤認成目前作品的指定位置。
+
+  if (
+
+    String(anchor.roleId) !==
+      request.roleId
+
+  ) {
+
+    history = [];
+
+    speechSnapshot = null;
+
+    state.lastReason = "WRONG_CREATION";
+
+    return;
+
+  }
+
+  const previous = history[
+    history.length - 1
+  ];
+
+  if (
+
+    previous &&
+
+    previous.updatedAt === anchor.updatedAt
+
+  ) {
+
+    state.lastReason = "POSITION_HELD";
+
+    return;
+
+  }
+
+  // 新的有效位置取代舊位置。
+  // 兒童可以自由重新指定位置。
+
+  history = [clone(anchor)];
+
+  state.lastReason = "POINTING_READY";
+
+}
 
   function safeCollect() {
 
@@ -283,45 +357,107 @@ const CONFIG = {
     }
   }
 
-  function choosePosition(now) {
+ function choosePosition(now) {
 
-    if (!request) return null;
+  if (!request) return null;
 
-    pruneHistory(now);
+  const anchorModule = getAnchorModule();
 
-    if (!history.length) return null;
+  if (!anchorModule) return null;
 
-    const latest = history[
-      history.length - 1
-    ];
+  const status = anchorModule.getStatus();
 
-    // 短時間內若有兩個差異過大的位置，
-    // 不擅自猜測兒童想選哪一個。
-    const inconsistent = history.some(
-      function (item) {
+  if (
 
-        return (
-          item.trackId !== latest.trackId ||
-          item.trackBornAt !==
-            latest.trackBornAt ||
-          Math.hypot(
-            item.u - latest.u,
-            item.v - latest.v
-          ) > CONFIG.MAX_POSITION_DIFFERENCE
-        );
+    !status.running ||
 
-      }
-    );
+    status.cameraSession !==
+      request.cameraSession
 
-    if (inconsistent) {
-      state.lastReason =
-        "MULTIPLE_POSITIONS";
+  ) {
 
-      return null;
-    }
+    return null;
 
-    return clone(latest);
   }
+
+  // 有多手或多作品配對疑慮時，
+  // 不直接確認舊位置。
+
+  if (
+
+    status.status === "AMBIGUOUS_HAND" ||
+
+    status.status === "AMBIGUOUS_TRACK"
+
+  ) {
+
+    state.lastReason = status.status;
+
+    return null;
+
+  }
+
+  // 優先使用目前有效的定位光圈。
+
+  const latest = anchorModule.getAnchor();
+
+  if (!latest) {
+
+    state.lastReason = "WAITING_CREATION";
+
+    return null;
+
+  }
+
+  if (
+
+    String(latest.roleId) !==
+      request.roleId ||
+
+    latest.cameraSession !==
+      request.cameraSession ||
+
+    latest.detectedAt <
+      request.collectAfter
+
+  ) {
+
+    state.lastReason = "INVALID_POSITION";
+
+    return null;
+
+  }
+
+  // 再次確認原本的積木仍然存在。
+
+  const resolved =
+    anchorModule.resolvePosition(latest);
+
+  if (!resolved) {
+
+    state.lastReason = "CREATION_UNAVAILABLE";
+
+    return null;
+
+  }
+
+  const selected = Object.assign(
+
+    {},
+
+    clone(latest),
+
+    resolved
+
+  );
+
+  history = [clone(selected)];
+
+  state.lastReason = "POSITION_READY";
+
+  return selected;
+
+}
 
   function onTranscript(event) {
 
@@ -385,13 +521,6 @@ const CONFIG = {
 
     const now = Date.now();
 
-    if (
-      now - request.createdAt >
-        CONFIG.REQUEST_TIMEOUT
-    ) {
-      clear("TIMEOUT");
-      return reject("TIMEOUT");
-    }
 
     const anchorModule = getAnchorModule();
 
@@ -601,14 +730,27 @@ const CONFIG = {
     }
   );
 
-  document.addEventListener(
-    "visibilitychange",
-    function () {
-      if (document.hidden) {
-        clear("PAGE_HIDDEN");
-      }
+ document.addEventListener(
+
+  "visibilitychange",
+
+  function () {
+
+    if (document.hidden) {
+
+      speechSnapshot = null;
+
+      state.lastReason = "PAGE_PAUSED";
+
+    } else {
+
+      safeCollect();
+
     }
-  );
+
+  }
+
+);
 
   window.addEventListener(
     "pagehide",
