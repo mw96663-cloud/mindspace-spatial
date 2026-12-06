@@ -1743,10 +1743,10 @@ function captureCreation(video, track, W, H) {
 
 }
   /***********************************************
-   * 21｜公開模組
-   ***********************************************/
+ * 21｜公開模組
+ ***********************************************/
 
- window.MindspaceSpatialMask = {
+window.MindspaceSpatialMask = {
 
   version: CONFIG.VERSION,
 
@@ -1765,3 +1765,16 @@ function captureCreation(video, track, W, H) {
   getStatus
 
 };
+
+
+console.log(
+
+  "[Mindspace Mask] V" +
+
+  CONFIG.VERSION +
+
+  " Ready"
+
+);
+
+})();
