@@ -24,7 +24,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_CHARACTERS: 30,
 
@@ -360,7 +360,32 @@
 
   }
 
-  function getActiveSkillIds() {
+ 
+function getActiveSkillIds() {
+
+  const skill =
+
+    window.MindspaceSpatialSkill;
+
+  if (
+
+    !skill ||
+
+    typeof skill.getActiveCharacterIds !== "function"
+
+  ) {
+
+    return new Set();
+
+  }
+
+  return new Set(
+
+    skill.getActiveCharacterIds()
+
+  );
+
+}
 
     const skill =
       window.MindspaceSpatialSkill;
@@ -391,63 +416,75 @@
 
   }
 
-  function getPauseReason(
+ 
+function getPauseReason(
 
-    character,
+  character,
 
-    controlStatus,
+  controlStatus,
 
-    activeSkillIds
+  activeSkillIds
+
+) {
+
+  if (!character.visible) {
+
+    return "HIDDEN";
+
+  }
+
+  if (
+
+    !controlStatus ||
+
+    !controlStatus.enabled ||
+
+    !controlStatus.worldActive
 
   ) {
 
-    if (!character.visible) {
-
-      return "HIDDEN";
-
-    }
-
-    if (!controlStatus) {
-
-      return "CONTROL_UNAVAILABLE";
-
-    }
-
-    if (
-
-      controlStatus.dragging &&
-
-      String(controlStatus.selectedId) ===
-
-        String(character.id)
-
-    ) {
-
-      return "CHILD_DRAGGING";
-
-    }
-
-    if (
-
-      activeSkillIds.has(
-        String(character.id)
-      )
-
-    ) {
-
-      return "SKILL_ACTIVE";
-
-    }
-
-    if (character.linked) {
-
-      return "PHYSICAL_LINKED";
-
-    }
-
-    return "";
+    return "CONTROL_UNAVAILABLE";
 
   }
+
+  if (
+
+    controlStatus.pointerHeld &&
+
+    String(controlStatus.selectedId) ===
+
+      String(character.id)
+
+  ) {
+
+    return "CHILD_DRAGGING";
+
+  }
+
+  if (
+
+    activeSkillIds.has(
+
+      String(character.id)
+
+    )
+
+  ) {
+
+    return "SKILL_ACTIVE";
+
+  }
+
+  if (character.linked) {
+
+    return "PHYSICAL_LINKED";
+
+  }
+
+  return "";
+
+}
+
 
   /***********************************************
    * 06｜平滑轉向
@@ -641,13 +678,29 @@
 
       state.velocityY * dt;
 
-    const radius = Math.hypot(
+    
+const radius = Math.hypot(
+
+  bounds.width,
+
+  bounds.height
+
+) * 0.55 +
+
+  Math.min(
+
+    Math.max(
 
       bounds.width,
 
       bounds.height
 
-    ) * 0.55;
+    ) * 0.12,
+
+    28
+
+  );
+
 
     const padding = CONFIG.EDGE_PADDING;
 
@@ -1059,15 +1112,69 @@
 
     );
 
-    if (pauseReason) {
+   
+if (pauseReason === "PHYSICAL_LINKED") {
 
-      pauseState(state, pauseReason);
+  state.mode = "PHYSICAL_LINKED";
 
-      pausedCount++;
+  state.velocityX = 0;
 
-      return;
+  state.velocityY = 0;
 
-    }
+  state.phase +=
+
+    dt * (0.5 + state.profile.energy);
+
+  const target = identityTransform();
+
+  // 實體連結時只允許微小呼吸效果。
+  // 不改變實體追蹤位置與旋轉角度。
+
+  if (
+
+    state.profile.idleMotion === "BREATH" ||
+
+    state.profile.idleMotion === "PULSE"
+
+  ) {
+
+    target.scale =
+
+      1 +
+
+      Math.sin(state.phase * 1.5) *
+
+      0.012 *
+
+      state.profile.energy;
+
+  }
+
+  smoothTransform(
+
+    state,
+
+    target,
+
+    dt
+
+  );
+
+  pausedCount++;
+
+  return;
+
+}
+
+if (pauseReason) {
+
+  pauseState(state, pauseReason);
+
+  pausedCount++;
+
+  return;
+
+}
 
     if (
 
