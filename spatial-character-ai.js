@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.3.0",
+    VERSION: "1.4.0",
 
     MAX_QUEUE: 15,
 
@@ -475,7 +475,7 @@
       scanId: item.scanId,
 
       identity: item.identity,
-
+creationId: item.creationId || null,
       roleId: item.roleId,
 
       trackId: item.trackId,
@@ -670,7 +670,15 @@
 
       identity: scan.identity,
 
-      roleId: scan.roleId,
+creationId:
+
+  (previous && previous.creationId) ||
+
+  scan.creationId ||
+
+  null,
+
+roleId: scan.roleId,
 
       trackId: scan.trackId,
 
@@ -946,7 +954,9 @@
 
       identity: previous.identity,
 
-      roleId: previous.roleId,
+creationId: previous.creationId || null,
+
+roleId: previous.roleId,
 
       trackId: previous.trackId,
 
