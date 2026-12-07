@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_CHARACTERS: 30,
 
@@ -587,7 +587,15 @@
 
         identity: data.identity,
 
-        roleId: String(data.roleId),
+creationId:
+
+  (latest && latest.creationId) ||
+
+  data.creationId ||
+
+  null,
+
+roleId: String(data.roleId),
 
         trackId: data.trackId,
 
@@ -1114,7 +1122,7 @@
       scanId: item.scanId,
 
       identity: item.identity,
-
+creationId: item.creationId || null,
       roleId: item.roleId,
 
       trackId: item.trackId,
