@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     UPDATE_INTERVAL: 100,
 
@@ -68,7 +68,7 @@
   let enabled = true;
 
   let sourceStream = null;
-
+let sourceVideo = null;
   let sourceWidth = 0;
 
   let sourceHeight = 0;
@@ -226,7 +226,7 @@
 
 
   function syncSource(video) {
-
+sourceVideo = video;
     if (
 
       sourceStream === video.srcObject &&
@@ -1094,7 +1094,436 @@ function getCurrentIdentity(trackId) {
 /***********************************************
  * 取得目前實體作品對應的掃描圖片
  ***********************************************/
+/*************************************************
+ * V1.3.0｜技能部位即時影像擷取
+ *
+ * 01 使用目前攝影機畫面
+ * 02 驗證實體作品身分
+ * 03 驗證兒童指定位置
+ * 04 擷取實體作品局部圖片
+ * 05 轉換食指座標
+ * 06 不觸發重新掃描
+ * 07 不觸發角色生成
+ *************************************************/
 
+function captureSkillReference(position) {
+
+  if (
+
+    !enabled ||
+
+    !authorized() ||
+
+    document.hidden ||
+
+    !validVideo(sourceVideo) ||
+
+    !position ||
+
+    sourceVideo.srcObject !== sourceStream ||
+
+    sourceVideo.videoWidth !== sourceWidth ||
+
+    sourceVideo.videoHeight !== sourceHeight
+
+  ) {
+
+    throw new Error(
+      "目前無法擷取技能定位圖片"
+    );
+
+  }
+
+  /***********************************************
+   * 01｜驗證兒童指定位置
+   ***********************************************/
+
+  if (
+
+    !Number.isFinite(position.x) ||
+
+    !Number.isFinite(position.y) ||
+
+    position.x < 0 ||
+
+    position.x > 1 ||
+
+    position.y < 0 ||
+
+    position.y > 1 ||
+
+    !Number.isFinite(position.confirmedAt) ||
+
+    Math.abs(
+      Date.now() - position.confirmedAt
+    ) > 500
+
+  ) {
+
+    throw new Error(
+      "兒童指定的位置已失效"
+    );
+
+  }
+
+  /***********************************************
+   * 02｜驗證作品身分
+   ***********************************************/
+
+  const current = getCurrentIdentity(
+    position.trackId
+  );
+
+  if (
+
+    !current ||
+
+    current.identity !== position.identity ||
+
+    current.trackBornAt !==
+      position.trackBornAt ||
+
+    current.cameraSession !==
+      position.cameraSession ||
+
+    current.roleId !==
+      String(position.roleId)
+
+  ) {
+
+    throw new Error(
+      "實體作品身分已改變"
+    );
+
+  }
+
+  /***********************************************
+   * 03｜取得最新追蹤範圍
+   ***********************************************/
+
+  const tracker = getTracker();
+
+  const W = sourceWidth;
+
+  const H = sourceHeight;
+
+  const tracks = tracker.getPixelTracks(
+    W,
+    H
+  );
+
+  const track = tracks.find(function(item) {
+
+    return (
+
+      validTrack(item) &&
+
+      String(item.id) ===
+        String(position.trackId) &&
+
+      item.bornAt ===
+        position.trackBornAt
+
+    );
+
+  });
+
+  if (!track) {
+
+    throw new Error(
+      "目前找不到指定的積木作品"
+    );
+
+  }
+
+  /***********************************************
+   * 04｜取得實際指尖像素座標
+   ***********************************************/
+
+  const fingerX = position.x * W;
+
+  const fingerY = position.y * H;
+
+  const rect = track.rect;
+
+  const padding = Math.max(
+
+    8,
+
+    Math.round(
+
+      Math.max(
+        rect.width,
+        rect.height
+      ) * 0.06
+
+    )
+
+  );
+
+  /***********************************************
+   * 05｜建立即時裁切範圍
+   ***********************************************/
+
+  const left = Math.max(
+
+    0,
+
+    Math.floor(rect.x - padding)
+
+  );
+
+  const top = Math.max(
+
+    0,
+
+    Math.floor(rect.y - padding)
+
+  );
+
+  const right = Math.min(
+
+    W,
+
+    Math.ceil(
+      rect.x + rect.width + padding
+    )
+
+  );
+
+  const bottom = Math.min(
+
+    H,
+
+    Math.ceil(
+      rect.y + rect.height + padding
+    )
+
+  );
+
+  const width = right - left;
+
+  const height = bottom - top;
+
+  if (
+
+    width <= 0 ||
+
+    height <= 0 ||
+
+    fingerX < left ||
+
+    fingerX > right ||
+
+    fingerY < top ||
+
+    fingerY > bottom
+
+  ) {
+
+    throw new Error(
+      "指尖不在目前作品的擷取範圍"
+    );
+
+  }
+
+  /***********************************************
+   * 06｜轉換成裁切圖片內部座標
+   ***********************************************/
+
+  const u = (fingerX - left) / width;
+
+  const v = (fingerY - top) / height;
+
+  /***********************************************
+   * 07｜建立獨立影像
+   *
+   * 不修改原始攝影機畫面。
+   ***********************************************/
+
+  const canvas =
+    document.createElement("canvas");
+
+  const scale = Math.min(
+
+    1,
+
+    1024 / Math.max(width, height)
+
+  );
+
+  canvas.width = Math.max(
+
+    1,
+
+    Math.round(width * scale)
+
+  );
+
+  canvas.height = Math.max(
+
+    1,
+
+    Math.round(height * scale)
+
+  );
+
+  const ctx = canvas.getContext("2d");
+
+  if (!ctx) {
+
+    throw new Error(
+      "無法建立技能定位畫布"
+    );
+
+  }
+
+  ctx.drawImage(
+
+    sourceVideo,
+
+    left,
+
+    top,
+
+    width,
+
+    height,
+
+    0,
+
+    0,
+
+    canvas.width,
+
+    canvas.height
+
+  );
+
+  const rawImage = canvas.toDataURL(
+
+    "image/jpeg",
+
+    0.92
+
+  );
+
+  /***********************************************
+   * 08｜加入定位提示
+   *
+   * 僅存在於傳給 AI 的參考圖片。
+   * 不顯示於沉浸式世界。
+   ***********************************************/
+
+  const px = u * canvas.width;
+
+  const py = v * canvas.height;
+
+  const radius = Math.max(
+
+    5,
+
+    Math.min(
+      canvas.width,
+      canvas.height
+    ) * 0.025
+
+  );
+
+  ctx.save();
+
+  ctx.beginPath();
+
+  ctx.arc(
+
+    px,
+
+    py,
+
+    radius,
+
+    0,
+
+    Math.PI * 2
+
+  );
+
+  ctx.lineWidth = 4;
+
+  ctx.strokeStyle = "#FFFFFF";
+
+  ctx.stroke();
+
+  ctx.lineWidth = 2;
+
+  ctx.strokeStyle = "#FF00FF";
+
+  ctx.stroke();
+
+  ctx.restore();
+
+  const markedImage = canvas.toDataURL(
+
+    "image/jpeg",
+
+    0.92
+
+  );
+
+  /***********************************************
+   * 09｜回傳獨立定位資料
+   ***********************************************/
+
+  return {
+
+    id: crypto.randomUUID(),
+
+    roleId: current.roleId,
+
+    identity: current.identity,
+
+    trackId: current.trackId,
+
+    trackBornAt: current.trackBornAt,
+
+    cameraSession: current.cameraSession,
+
+    part: position.part,
+
+    rawImage: rawImage,
+
+    markedImage: markedImage,
+
+    imageWidth: canvas.width,
+
+    imageHeight: canvas.height,
+
+    u: u,
+
+    v: v,
+
+    crop: {
+
+      x: left,
+
+      y: top,
+
+      width: width,
+
+      height: height
+
+    },
+
+    capturedAt: Date.now(),
+
+    coordinateSpace:
+      "PHYSICAL_REFERENCE_IMAGE",
+
+    source: "CHILD_POINTING"
+
+  };
+
+}
 function getScanForCurrentTrack(
   trackId,
   includeImages = false
@@ -1244,11 +1673,13 @@ function requestRescan(scanId) {
 
     clearCandidates();
 
-    sourceStream = null;
+  sourceStream = null;
 
-    sourceWidth = 0;
+sourceVideo = null;
 
-    sourceHeight = 0;
+sourceWidth = 0;
+
+sourceHeight = 0;
 
     lastUpdate = -Infinity;
 
@@ -1397,7 +1828,9 @@ function requestRescan(scanId) {
 
   getScanForCurrentTrack,
 
-   requestRescan,
+  captureSkillReference,
+
+  requestRescan,
 
   getStatus
 
