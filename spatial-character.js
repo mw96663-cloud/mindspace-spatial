@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     MAX_CHARACTERS: 30,
 
@@ -793,93 +793,147 @@ roleId: String(data.roleId),
    * 07｜繪製單一角色
    ***********************************************/
 
-  function drawCharacter(ctx, item, W, H, now) {
+ function drawCharacter(ctx, item, W, H, now) {
 
-    if (
+  if (
 
-      !item.visible ||
+    !item.visible ||
 
-      !item.imageCanvas ||
+    !item.imageCanvas ||
 
-      item.opacity <= 0
+    item.opacity <= 0
 
-    ) {
+  ) {
 
-      return false;
-
-    }
-
-    const bounds = calculateBounds(
-
-      item,
-
-      W,
-
-      H
-
-    );
-
-    const fadeProgress = clamp(
-
-      (now - item.fadeStartedAt) /
-
-        CONFIG.FADE_DURATION,
-
-      0,
-
-      1
-
-    );
-
-    const easedFade =
-
-      1 - Math.pow(1 - fadeProgress, 3);
-
-    ctx.save();
-
-    try {
-
-      ctx.globalAlpha =
-
-        item.opacity * easedFade;
-
-      ctx.translate(
-
-        bounds.centerX,
-
-        bounds.centerY
-
-      );
-
-      ctx.rotate(item.rotation);
-
-      ctx.imageSmoothingEnabled = true;
-
-      ctx.imageSmoothingQuality = "high";
-
-      ctx.drawImage(
-
-        item.imageCanvas,
-
-        -bounds.width / 2,
-
-        -bounds.height / 2,
-
-        bounds.width,
-
-        bounds.height
-
-      );
-
-      return true;
-
-    } finally {
-
-      ctx.restore();
-
-    }
+    return false;
 
   }
+
+  const bounds = calculateBounds(
+
+    item,
+
+    W,
+
+    H
+
+  );
+
+  const fadeProgress = clamp(
+
+    (now - item.fadeStartedAt) /
+
+      CONFIG.FADE_DURATION,
+
+    0,
+
+    1
+
+  );
+
+  const easedFade =
+
+    1 - Math.pow(1 - fadeProgress, 3);
+
+  /***********************************************
+   * STEP 03-A2｜獨立技能動態變換
+   ***********************************************/
+
+  const skillModule =
+
+    window.MindspaceSpatialSkill;
+
+  const transform = skillModule
+
+    ? skillModule.getTransform(
+
+        item.id,
+
+        W,
+
+        H,
+
+        now
+
+      )
+
+    : {
+
+        dx: 0,
+
+        dy: 0,
+
+        rotation: 0,
+
+        scale: 1,
+
+        opacity: 1
+
+      };
+
+  ctx.save();
+
+  try {
+
+    ctx.globalAlpha =
+
+      item.opacity *
+
+      easedFade *
+
+      transform.opacity;
+
+    ctx.translate(
+
+      bounds.centerX + transform.dx,
+
+      bounds.centerY + transform.dy
+
+    );
+
+    ctx.rotate(
+
+      item.rotation +
+
+      transform.rotation
+
+    );
+
+    ctx.scale(
+
+      transform.scale,
+
+      transform.scale
+
+    );
+
+    ctx.imageSmoothingEnabled = true;
+
+    ctx.imageSmoothingQuality = "high";
+
+    ctx.drawImage(
+
+      item.imageCanvas,
+
+      -bounds.width / 2,
+
+      -bounds.height / 2,
+
+      bounds.width,
+
+      bounds.height
+
+    );
+
+    return true;
+
+  } finally {
+
+    ctx.restore();
+
+  }
+
+}
 
   /***********************************************
    * 08｜繪製所有完整數位角色
