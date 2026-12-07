@@ -1,0 +1,416 @@
+/*************************************************
+ * Mindspace Spatial UI V1.0.0
+ * STEP 01｜沉浸式介面框架
+ *************************************************/
+
+:root {
+  --ms-panel: #ffffff;
+  --ms-text: #354139;
+  --ms-muted: #849087;
+  --ms-accent: #8eb49b;
+  --ms-border: #e6ebe7;
+  --ms-rail-width: 76px;
+  --ms-drawer-width: 340px;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body.ms-ui-ready {
+  background: #101820;
+}
+
+/* 保留原始功能及事件 */
+
+body.ms-ui-ready > header {
+  display: none;
+}
+
+body.ms-ui-ready > .settings {
+  display: none;
+}
+
+#ms-legacy-controls {
+  display: none !important;
+}
+
+/* 主世界 */
+
+body.ms-ui-ready #stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  overflow: hidden;
+  background: #101820;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.ms-ui-ready #output {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+body.ms-ui-ready #exit {
+  display: none !important;
+}
+
+/* 右側固定按鈕列 */
+
+#ms-toolbar {
+  position: absolute;
+  top: 50%;
+  right: max(12px, env(safe-area-inset-right));
+  transform: translateY(-50%);
+  width: var(--ms-rail-width);
+  z-index: 1100;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+
+  padding: 12px 6px;
+
+  background: rgba(255,255,255,.94);
+  border: 1px solid rgba(255,255,255,.8);
+  border-radius: 24px;
+
+  box-shadow: 0 6px 24px rgba(0,0,0,.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+
+  transition: right .25s ease;
+}
+
+#ms-toolbar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+
+  width: 60px;
+  min-height: 64px;
+
+  padding: 5px 2px;
+  margin: 0;
+
+  border: 1px solid transparent;
+  border-radius: 15px;
+
+  background: transparent;
+  color: var(--ms-text);
+
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#ms-toolbar button:hover {
+  background: #edf2ee;
+}
+
+#ms-toolbar button.is-active {
+  background: #e2efe5;
+  border-color: #a6c6ae;
+}
+
+#ms-toolbar button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+#ms-toolbar svg {
+  width: 26px;
+  height: 26px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 陪玩姊姊頭像 */
+
+.ms-avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #eee5f5;
+  border: 2px solid #ddd4e6;
+}
+
+#ms-companion.is-active .ms-avatar {
+  border-color: #75b38a;
+  box-shadow: 0 0 0 3px #dceee0;
+}
+
+.ms-toolbar-divider {
+  width: 38px;
+  height: 1px;
+  background: var(--ms-border);
+}
+
+/* 右側收納欄 */
+
+#ms-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+
+  width: var(--ms-drawer-width);
+  max-width: calc(100% - 100px);
+
+  z-index: 1090;
+
+  display: flex;
+  flex-direction: column;
+
+  background: #f7f9f7;
+  color: var(--ms-text);
+
+  border-left: 1px solid var(--ms-border);
+
+  transform: translateX(100%);
+  visibility: hidden;
+  pointer-events: none;
+
+  transition:
+    transform .25s ease,
+    visibility .25s;
+}
+
+#stage.ms-drawer-open #ms-drawer {
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+}
+
+#stage.ms-drawer-open #ms-toolbar {
+  right: calc(var(--ms-drawer-width) + 12px);
+}
+
+.ms-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 20px 18px;
+  border-bottom: 1px solid var(--ms-border);
+  background: white;
+}
+
+.ms-drawer-header strong {
+  font-size: 16px;
+  letter-spacing: 1px;
+}
+
+.ms-drawer-header button {
+  padding: 6px 12px;
+  background: #edf1ed;
+  color: var(--ms-text);
+  border-radius: 10px;
+}
+
+.ms-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  overscroll-behavior: contain;
+}
+
+.ms-section {
+  padding: 14px;
+  margin-bottom: 12px;
+
+  border-radius: 16px;
+  border: 1px solid var(--ms-border);
+
+  background: white;
+}
+
+.ms-section-title {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ms-text);
+}
+
+/* 相機與 MediaPipe 共用預覽區 */
+
+#ms-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+
+  background: #202a27;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+#ms-camera-preview {
+  position: absolute;
+  inset: 0;
+
+  width: 100%;
+  height: 100%;
+
+  object-fit: contain;
+}
+
+#ms-camera-placeholder {
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  color: #c0cdc4;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* 原有攝影機選擇介面 */
+
+#ms-drawer #spatialCameraManager {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  color: var(--ms-text) !important;
+}
+
+#ms-drawer #spatialCameraSelect {
+  width: 100%;
+  min-width: 0 !important;
+  background: #f4f7f4 !important;
+  color: var(--ms-text) !important;
+  border: 1px solid var(--ms-border) !important;
+}
+
+#ms-drawer #spatialCameraMessage {
+  color: var(--ms-muted) !important;
+}
+
+/* 原有陪玩姊姊語音面板 */
+
+#ms-drawer #mindspace-voice-panel {
+  position: static !important;
+  width: 100% !important;
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+
+  backdrop-filter: none !important;
+}
+
+#ms-drawer #mindspace-voice-toggle,
+#ms-drawer #mindspace-voice-collapse {
+  display: none !important;
+}
+
+/* 管理員及診斷資訊 */
+
+#ms-drawer #status {
+  padding: 8px 0;
+  font-size: 12px;
+  color: var(--ms-muted);
+}
+
+#ms-drawer #spatialLoginPanel {
+  margin: 8px 0;
+}
+
+#ms-drawer #info {
+  grid-template-columns: repeat(2, 1fr);
+  padding: 8px 0;
+}
+
+#ms-drawer .data {
+  background: #eef2ee;
+}
+
+#ms-drawer .data span {
+  color: #718078;
+}
+
+#ms-drawer .data strong {
+  color: #354139;
+}
+
+#ms-admin-tools button {
+  margin: 4px 0;
+  width: 100%;
+  font-size: 12px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* 平板及小螢幕 */
+
+@media (max-width: 700px) {
+  :root {
+    --ms-rail-width: 64px;
+    --ms-drawer-width: min(300px, calc(100vw - 90px));
+  }
+
+  #ms-toolbar {
+    right: 6px;
+    gap: 8px;
+    padding: 8px 4px;
+  }
+
+  #ms-toolbar button {
+    width: 54px;
+    min-height: 56px;
+    font-size: 10px;
+  }
+
+  #ms-toolbar svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .ms-avatar {
+    width: 40px;
+    height: 40px;
+  }
+
+  #stage.ms-drawer-open #ms-toolbar {
+    right: calc(var(--ms-drawer-width) + 6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ms-toolbar,
+  #ms-drawer {
+    transition: none;
+  }
+}
