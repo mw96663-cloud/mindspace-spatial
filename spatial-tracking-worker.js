@@ -1,6 +1,6 @@
 
 /*************************************************
- * Mindspace Spatial Tracking Worker V3.5.0
+ * Mindspace Spatial Tracking Worker V3.5.1
  *
  * Sparse Feature Motion Tracking
  *
@@ -2680,6 +2680,15 @@ for (const detection of message.detections) {
 
   for (const track of tracks) {
 
+    // 遮擋作品統一交由外觀重新辨識處理。
+    // 避免一般位置配對提前搶走候選作品。
+
+    if (track.state === "occluded") {
+
+      continue;
+
+    }
+
     candidates.forEach((candidate, index) => {
 
       const areaRatio =
@@ -2693,33 +2702,7 @@ for (const detection of message.detections) {
         areaRatio > CONFIG.MAX_AREA_GROWTH
 
       ) return;
-// 遮擋作品不能只依賴位置距離配對。
 
-if (
-
-  track.state === "occluded" &&
-
-  track.appearance &&
-
-  candidate.appearance
-
-) {
-
-  const similarity = compareAppearance(
-
-    track.appearance,
-
-    candidate.appearance
-
-  );
-
-  if (
-
-    similarity < CONFIG.REID_MIN_SIMILARITY
-
-  ) return;
-
-}
       const baseCost = matchCost(
 
         track,
