@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "2.1.0",
+    VERSION: "2.2.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2098,6 +2098,25 @@ if (window.MindspaceSpatialBirth) {
     now,
 
     activeTracks
+
+  );
+
+}
+    /***********************************************
+ * V2.2.0｜AI 自由技能視覺效果
+ ***********************************************/
+
+if (window.MindspaceSpatialSkill) {
+
+  window.MindspaceSpatialSkill.draw(
+
+    ctx,
+
+    W,
+
+    H,
+
+    now
 
   );
 
