@@ -612,7 +612,26 @@ window.addEventListener(
 function resolveNewCreation(text) {
 
   const value = compactText(text);
+const active = getActiveRole();
 
+// 目前作品尚未命名時，
+// 優先讓兒童完成目前作品的命名。
+
+if (
+
+  active &&
+
+  active.progress &&
+
+  !active.progress.name &&
+
+  /^(這個叫|這隻叫|這個是)/.test(value)
+
+) {
+
+  return false;
+
+}
   const requested =
 
     /新作品|新的作品|新角色|新的角色|下一個作品|下一個角色|另一個作品|另一個角色|這個叫|這隻叫|這個是/
