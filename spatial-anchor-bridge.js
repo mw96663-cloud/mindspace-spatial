@@ -16,7 +16,7 @@
 
 const CONFIG = {
 
-  VERSION: "1.1.0",
+  VERSION: "1.2.0",
 
   INTERVAL: 100,
 
@@ -597,7 +597,7 @@ function collect() {
         confirmedAt: now
       }
     );
-
+const confirmingRequest = request;
     const companion = getCompanion();
 
     const attachment =
@@ -626,13 +626,23 @@ function collect() {
       "[Mindspace Anchor Bridge] 定位成功",
       state.lastConfirmed
     );
+/***********************************************
+ * V1.2.0｜保留下一個身體部位定位請求
+ ***********************************************/
 
-    clear("CONFIRMED");
+if (request === confirmingRequest) {
 
-    return {
-      success: true,
-      attachment: attachment
-    };
+  clear("CONFIRMED");
+
+}
+
+return {
+
+  success: true,
+
+  attachment: attachment
+
+};
   }
 
   function getStatus() {
