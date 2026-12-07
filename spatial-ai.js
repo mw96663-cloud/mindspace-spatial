@@ -2767,10 +2767,223 @@ async function openaiCheck() {
 /*************************************************
  * 04｜理解兒童自由想像
  *************************************************/
+/***********************************************
+ * STEP 03-A1｜驗證真實 AI 技能指令
+ ***********************************************/
 
+function validateSkillCommand(skill) {
+
+  if (
+
+    !skill ||
+
+    typeof skill !== "object" ||
+
+    Array.isArray(skill)
+
+  ) {
+
+    return false;
+
+  }
+
+  const operations = [
+
+    "CREATE",
+
+    "PLAY",
+
+    "MODIFY",
+
+    "STOP",
+
+    "CLARIFY"
+
+  ];
+
+  if (!operations.includes(skill.operation)) {
+
+    return false;
+
+  }
+
+  if (
+
+    typeof skill.name !== "string" ||
+
+    typeof skill.targetSkill !== "string" ||
+
+    typeof skill.description !== "string" ||
+
+    typeof skill.repeat !== "boolean" ||
+
+    !Array.isArray(skill.effects) ||
+
+    skill.effects.length > 4
+
+  ) {
+
+    return false;
+
+  }
+
+  if (
+
+    skill.operation === "CREATE" &&
+
+    (!skill.name.trim() || !skill.effects.length)
+
+  ) {
+
+    return false;
+
+  }
+
+  if (
+
+    ["PLAY", "MODIFY", "STOP"].includes(
+
+      skill.operation
+
+    ) &&
+
+    !skill.targetSkill.trim()
+
+  ) {
+
+    return false;
+
+  }
+
+  if (
+
+    skill.operation === "MODIFY" &&
+
+    !skill.effects.length
+
+  ) {
+
+    return false;
+
+  }
+
+  const allowedTypes = [
+
+    "PARTICLE",
+
+    "BEAM",
+
+    "TRAIL",
+
+    "AURA",
+
+    "BURST",
+
+    "RAIN",
+
+    "WAVE",
+
+    "MOTION"
+
+  ];
+
+  function inRange(value, min, max) {
+
+    return (
+
+      Number.isFinite(value) &&
+
+      value >= min &&
+
+      value <= max
+
+    );
+
+  }
+
+  return skill.effects.every(function(effect) {
+
+    return Boolean(
+
+      effect &&
+
+      allowedTypes.includes(effect.type) &&
+
+      typeof effect.part === "string" &&
+
+      [
+
+        "LEFT", "RIGHT", "UP",
+
+        "DOWN", "OUTWARD", "FORWARD"
+
+      ].includes(effect.direction) &&
+
+      [
+
+        "CIRCLE", "STAR", "HEART",
+
+        "DIAMOND", "SPARK", "BRICK"
+
+      ].includes(effect.shape) &&
+
+      [
+
+        "FLOAT", "FLY", "JUMP", "SPIN",
+
+        "SHAKE", "TELEPORT", "NONE"
+
+      ].includes(effect.motion) &&
+
+      ["IMMEDIATE", "END"].includes(
+
+        effect.trigger
+
+      ) &&
+
+      Array.isArray(effect.colors) &&
+
+      effect.colors.length >= 1 &&
+
+      effect.colors.length <= 5 &&
+
+      effect.colors.every(function(color) {
+
+        return (
+
+          typeof color === "string" &&
+
+          /^#[0-9A-Fa-f]{6}$/.test(color)
+
+        );
+
+      }) &&
+
+      inRange(effect.duration, 0.5, 15) &&
+
+      inRange(effect.size, 0.1, 3) &&
+
+      inRange(effect.speed, 0.1, 3) &&
+
+      inRange(effect.intensity, 0.1, 1) &&
+
+      Number.isInteger(effect.count) &&
+
+      inRange(effect.count, 1, 80) &&
+
+      inRange(effect.gravity, -1, 1)
+
+    );
+
+  });
+
+}
 async function understand(
+
   text,
+
   context = {}
+
 ) {
 
   const utterance = String(
@@ -2782,7 +2995,9 @@ async function understand(
   if (!utterance) {
 
     throw new Error(
+
       "沒有收到語音文字"
+
     );
 
   }
@@ -2790,7 +3005,9 @@ async function understand(
   if (utterance.length > 1500) {
 
     throw new Error(
+
       "語音文字過長"
+
     );
 
   }
@@ -2804,7 +3021,9 @@ async function understand(
   if (contextJSON.length > 6000) {
 
     throw new Error(
+
       "世界記憶資料過長"
+
     );
 
   }
@@ -2834,7 +3053,9 @@ async function understand(
   ) {
 
     throw new Error(
+
       "AI 沒有回傳有效創作指令"
+
     );
 
   }
@@ -2864,7 +3085,67 @@ async function understand(
   )) {
 
     throw new Error(
+
       "AI 回傳未知創作類型"
+
+    );
+
+  }
+
+  /*******************************************
+   * STEP 03-A1｜真實 AI 技能驗證
+   *******************************************/
+
+  if (result.command.intent === "ABILITY") {
+
+    if (
+
+      result.success !== true ||
+
+      result.provider !== "OpenAI" ||
+
+      !result.responseId ||
+
+      !result.requestId
+
+    ) {
+
+      throw new Error(
+
+        "沒有取得可驗證的 OpenAI 技能指令"
+
+      );
+
+    }
+
+    if (!validateSkillCommand(
+
+      result.command.skill
+
+    )) {
+
+      throw new Error(
+
+        "OpenAI 技能資料格式不正確"
+
+      );
+
+    }
+
+    console.log(
+
+      "[Mindspace Skill] 真實 OpenAI 技能理解",
+
+      {
+
+        responseId: result.responseId,
+
+        requestId: result.requestId,
+
+        skill: result.command.skill
+
+      }
+
     );
 
   }
