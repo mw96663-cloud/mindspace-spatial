@@ -19,7 +19,7 @@
   if (window.MindspaceSpatialSkillMemory) return;
 
   const CONFIG = {
-    VERSION: "1.0.0",
+    VERSION: "1.0.1",
     MAX_CHARACTERS: 150,
     MAX_SKILLS: 100
   };
@@ -218,6 +218,7 @@
 
     };
 
+   
     // 再次發動不改寫原始技能設定。
 
     if (
@@ -229,11 +230,26 @@
 
       previous.playCount++;
 
+      // 寫回真正的角色技能記憶。
+      record.skills.set(
+        previous.id,
+        previous
+      );
+
       record.lastSkillId = previous.id;
+
+      savedCount++;
+
+      emit(
+        "mindspace:skill-remembered",
+        clone(previous)
+      );
 
       return true;
 
     }
+
+
 
     record.skills.set(id, item);
 
