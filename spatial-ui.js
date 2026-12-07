@@ -14,7 +14,7 @@
 
   "use strict";
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.4.0";
 
   const $ = id => document.getElementById(id);
 
@@ -573,19 +573,28 @@ const TRACK_COLORS = [
 ];
 
 function drawTrackingOverlay(
+
   context,
+
   width,
+
   height
+
 ) {
 
   const tracker =
+
     window.MindspaceSpatialTracker;
+
+  const identity =
+
+    window.MindspaceSpatialIdentity;
 
   if (
 
     !tracker ||
 
-    typeof tracker.getPixelTracks !== "function"
+    !tracker.getStatus().running
 
   ) {
 
@@ -593,14 +602,11 @@ function drawTrackingOverlay(
 
   }
 
-  const status = tracker.getStatus();
+  const tracks = identity
 
-  if (!status.running) return;
+    ? identity.getOverlayTracks(width, height)
 
-  const tracks = tracker.getPixelTracks(
-    width,
-    height
-  );
+    : tracker.getPixelTracks(width, height);
 
   if (!Array.isArray(tracks)) return;
 
@@ -610,7 +616,7 @@ function drawTrackingOverlay(
 
   try {
 
-    tracks.forEach(function (track) {
+    tracks.forEach(function(track) {
 
       if (
 
@@ -632,6 +638,24 @@ function drawTrackingOverlay(
 
       const y = rect.y + rect.height / 2;
 
+      const locked = Boolean(track.locked);
+
+      const occluded =
+
+        track.status === "OCCLUDED";
+
+      const color = track.color ||
+
+        TRACK_COLORS[
+
+          Math.abs(Number(track.id) - 1) %
+
+          TRACK_COLORS.length
+
+        ] ||
+
+        "#B58AF0";
+
       const radius = Math.max(
 
         18,
@@ -639,8 +663,11 @@ function drawTrackingOverlay(
         Math.min(
 
           Math.hypot(
+
             rect.width,
+
             rect.height
+
           ) * 0.5 + 8,
 
           Math.min(width, height) * 0.35
@@ -649,292 +676,292 @@ function drawTrackingOverlay(
 
       );
 
-      const colorIndex =
+      // 命名後固定光圈，不再呼吸閃爍。
 
-        Math.abs(Number(track.id) - 1) %
+      const pulse = locked
 
-        TRACK_COLORS.length;
+        ? 0
 
-      const color =
-
-        TRACK_COLORS[colorIndex] ||
-
-        TRACK_COLORS[0];
-
-      const alpha = Math.max(
-
-        0,
-
-        Math.min(
-          1,
-          Number(track.alpha) || 0
-        )
-
-      );
-
-      const pulse =
-
-        Math.sin(now * 0.003) * 3;
+        : Math.sin(now * 0.003) * 2;
 
       context.save();
 
-      context.globalAlpha = alpha;
+      try {
 
-      /*****************************************
-       * A｜作品外圍柔和光暈
-       *****************************************/
+        context.globalAlpha = occluded
 
-      const gradient =
+          ? 0.65
 
-        context.createRadialGradient(
+          : locked
 
-          x,
+            ? 1
 
-          y,
+            : Math.max(
 
-          radius * 0.3,
+                0.25,
 
-          x,
+                Math.min(1, track.alpha)
 
-          y,
+              );
 
-          radius * 1.4
+        /*****************************************
+         * A｜柔和光暈
+         *****************************************/
+
+        const gradient =
+
+          context.createRadialGradient(
+
+            x,
+
+            y,
+
+            radius * 0.4,
+
+            x,
+
+            y,
+
+            radius * 1.5
+
+          );
+
+        gradient.addColorStop(
+
+          0,
+
+          color + "00"
 
         );
 
-      gradient.addColorStop(
+        gradient.addColorStop(
 
-        0,
+          0.65,
 
-        color + "00"
+          color + "28"
 
-      );
+        );
 
-      gradient.addColorStop(
+        gradient.addColorStop(
 
-        0.65,
+          1,
 
-        color + "20"
+          color + "00"
 
-      );
+        );
 
-      gradient.addColorStop(
-
-        1,
-
-        color + "00"
-
-      );
-
-      context.fillStyle = gradient;
-
-      context.beginPath();
-
-      context.arc(
-
-        x,
-
-        y,
-
-        radius * 1.4,
-
-        0,
-
-        Math.PI * 2
-
-      );
-
-      context.fill();
-
-
-      /*****************************************
-       * B｜作品定位光圈
-       *****************************************/
-
-      context.strokeStyle = color;
-
-      context.lineWidth = 1.8;
-
-      context.shadowColor = color;
-
-      context.shadowBlur = 8;
-
-      context.beginPath();
-
-      context.arc(
-
-        x,
-
-        y,
-
-        radius + pulse,
-
-        0,
-
-        Math.PI * 2
-
-      );
-
-      context.stroke();
-
-      context.shadowBlur = 0;
-
-
-      /*****************************************
-       * C｜外圍定位刻度
-       *****************************************/
-
-      context.lineWidth = 1.5;
-
-      for (let i = 0; i < 4; i++) {
-
-        const angle =
-
-          i * Math.PI / 2;
-
-        const inner = radius + 4;
-
-        const outer = radius + 10;
+        context.fillStyle = gradient;
 
         context.beginPath();
 
-        context.moveTo(
+        context.arc(
 
-          x + Math.cos(angle) * inner,
+          x,
 
-          y + Math.sin(angle) * inner
+          y,
+
+          radius * 1.5,
+
+          0,
+
+          Math.PI * 2
 
         );
 
-        context.lineTo(
+        context.fill();
 
-          x + Math.cos(angle) * outer,
 
-          y + Math.sin(angle) * outer
+        /*****************************************
+         * B｜固定身分光圈
+         *****************************************/
+
+        context.strokeStyle = color;
+
+        context.lineWidth = locked ? 3 : 1.8;
+
+        context.shadowColor = color;
+
+        context.shadowBlur = locked ? 10 : 5;
+
+        context.setLineDash(
+
+          occluded ? [7, 6] : []
+
+        );
+
+        context.beginPath();
+
+        context.arc(
+
+          x,
+
+          y,
+
+          radius + pulse,
+
+          0,
+
+          Math.PI * 2
 
         );
 
         context.stroke();
 
-      }
+        context.shadowBlur = 0;
+
+        context.setLineDash([]);
 
 
-      /*****************************************
-       * D｜積木辨識框
-       *****************************************/
+        /*****************************************
+         * C｜辨識定位框
+         *****************************************/
 
-      context.strokeStyle =
+        context.strokeStyle = color;
 
-        track.state === "detected"
+        context.lineWidth = 1;
 
-          ? "#75ffc0"
+        context.setLineDash([4, 4]);
 
-          : "#ffe2a0";
-
-      context.lineWidth = 1.5;
-
-      context.setLineDash([5, 4]);
-
-      context.strokeRect(
-
-        rect.x,
-
-        rect.y,
-
-        rect.width,
-
-        rect.height
-
-      );
-
-      context.setLineDash([]);
-
-
-      /*****************************************
-       * E｜作品 ID 與辨識信心值
-       *****************************************/
-
-      const confidence =
-
-        Math.round(
-
-          (Number(track.confidence) || 0)
-
-          * 100
-
-        );
-
-      const label =
-
-        "ID " +
-
-        track.id +
-
-        " · " +
-
-        confidence +
-
-        "%";
-
-      context.font = "12px Arial";
-
-      context.textBaseline = "middle";
-
-      const labelWidth =
-
-        context.measureText(label).width + 12;
-
-      const labelX = Math.max(
-
-        0,
-
-        Math.min(
+        context.strokeRect(
 
           rect.x,
 
-          width - labelWidth
+          rect.y,
 
-        )
+          rect.width,
 
-      );
+          rect.height
 
-      const labelY = Math.max(
+        );
 
-        0,
+        context.setLineDash([]);
 
-        rect.y - 22
 
-      );
+        /*****************************************
+         * D｜作品名稱
+         *****************************************/
 
-      context.fillStyle =
+        const number =
 
-        "rgba(8,24,20,0.85)";
+          track.number || track.id;
 
-      context.fillRect(
+        const name = locked
 
-        labelX,
+          ? String(track.name || "已命名作品")
 
-        labelY,
+              .slice(0, 18)
 
-        labelWidth,
+          : "作品 " + number;
 
-        19
+        const statusText = occluded
 
-      );
+          ? "暫時遮擋"
 
-      context.fillStyle = "#b6ffdc";
+          : locked
 
-      context.fillText(
+            ? "已鎖定"
 
-        label,
+            : "辨識中";
 
-        labelX + 6,
+        const label =
 
-        labelY + 9.5
+          name + " · " + statusText;
 
-      );
+        context.font =
 
-      context.restore();
+          "600 15px sans-serif";
+
+        context.textAlign = "center";
+
+        context.textBaseline = "middle";
+
+        const labelWidth = Math.min(
+
+          width - 8,
+
+          context.measureText(label).width + 20
+
+        );
+
+        const labelX = Math.max(
+
+          labelWidth / 2 + 4,
+
+          Math.min(
+
+            width - labelWidth / 2 - 4,
+
+            x
+
+          )
+
+        );
+
+        const labelY = Math.max(
+
+          16,
+
+          Math.min(
+
+            height - 16,
+
+            y + radius + 20
+
+          )
+
+        );
+
+        context.fillStyle =
+
+          "rgba(18, 25, 34, 0.88)";
+
+        context.fillRect(
+
+          labelX - labelWidth / 2,
+
+          labelY - 13,
+
+          labelWidth,
+
+          26
+
+        );
+
+        context.strokeStyle = color;
+
+        context.lineWidth = 1.2;
+
+        context.strokeRect(
+
+          labelX - labelWidth / 2,
+
+          labelY - 13,
+
+          labelWidth,
+
+          26
+
+        );
+
+        context.fillStyle = "#FFFFFF";
+
+        context.fillText(
+
+          label,
+
+          labelX,
+
+          labelY,
+
+          labelWidth - 10
+
+        );
+
+      } finally {
+
+        context.restore();
+
+      }
 
     });
 
