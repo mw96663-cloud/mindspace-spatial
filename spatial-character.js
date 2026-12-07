@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.3.0",
+    VERSION: "1.4.0",
 
     MAX_CHARACTERS: 30,
 
@@ -607,6 +607,23 @@ roleId: String(data.roleId),
 
         description: data.description || "",
 
+        lifeProfile:
+
+          data.lifeProfile
+
+            ? JSON.parse(
+                JSON.stringify(data.lifeProfile)
+              )
+
+            : latest && latest.lifeProfile
+
+              ? JSON.parse(
+                  JSON.stringify(latest.lifeProfile)
+                )
+
+              : null,
+
+
         sourceImage: data.image,
 
         imageCanvas: cropped.canvas,
@@ -690,6 +707,48 @@ roleId: String(data.roleId),
       };
 
       characters.set(id, item);
+
+      // 如果 AI 已經完成生命特質分析，
+      // 同步最新且相同版本的角色資料。
+
+      const characterAI =
+        window.MindspaceSpatialCharacterAI;
+
+      if (
+
+        characterAI &&
+
+        typeof characterAI.getCharacter === "function"
+
+      ) {
+
+        const latestAI =
+          characterAI.getCharacter(id);
+
+        if (
+
+          latestAI &&
+
+          latestAI.revision === item.revision &&
+
+          latestAI.lifeProfile
+
+        ) {
+
+          setLifeProfile(
+
+            id,
+
+            item.revision,
+
+            latestAI.lifeProfile
+
+          );
+
+        }
+
+      }
+
 
       completedCount++;
 
@@ -1189,6 +1248,15 @@ creationId: item.creationId || null,
 
       description: item.description,
 
+      lifeProfile: item.lifeProfile
+
+        ? JSON.parse(
+            JSON.stringify(item.lifeProfile)
+          )
+
+        : null,
+
+
       originalPosition: {
 
         ...item.originalPosition
@@ -1248,6 +1316,116 @@ creationId: item.creationId || null,
     return result;
 
   }
+
+/*************************************************
+ * STEP 03-B1
+ * 接收真實 OpenAI 角色生命特質
+ *************************************************/
+
+function setLifeProfile(id, revision, profile) {
+
+  const item = characters.get(
+    String(id)
+  );
+
+  const ai = window.MindspaceSpatialAI;
+
+  if (
+
+    !item ||
+
+    item.revision !== revision ||
+
+    !profile ||
+
+    !ai ||
+
+    typeof ai.validateLifeProfile !== "function" ||
+
+    !ai.validateLifeProfile(profile)
+
+  ) {
+
+    return false;
+
+  }
+
+  const provenance = profile.provenance;
+
+  if (
+
+    !provenance ||
+
+    provenance.provider !== "OpenAI" ||
+
+    provenance.verified !== true ||
+
+    !provenance.responseId ||
+
+    !provenance.requestId
+
+  ) {
+
+    return false;
+
+  }
+
+  item.lifeProfile = JSON.parse(
+
+    JSON.stringify(profile)
+
+  );
+
+  item.updatedAt = Date.now();
+
+  emit(
+
+    "mindspace:character-life-updated",
+
+    {
+
+      characterId: item.id,
+
+      characterRevision: item.revision,
+
+      lifeProfile: JSON.parse(
+
+        JSON.stringify(item.lifeProfile)
+
+      )
+
+    }
+
+  );
+
+  return true;
+
+}
+
+window.addEventListener(
+
+  "mindspace:character-life-ready",
+
+  function(event) {
+
+    const detail = event.detail;
+
+    if (!detail) return;
+
+    setLifeProfile(
+
+      detail.characterId,
+
+      detail.characterRevision,
+
+      detail.lifeProfile
+
+    );
+
+  }
+
+);
+
 
   function getCharacter(id, includeImage = false) {
 
@@ -1474,6 +1652,8 @@ creationId: item.creationId || null,
     setLinked,
 
     setVisible,
+
+    setLifeProfile,
 
     getBounds,
 
