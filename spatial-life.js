@@ -364,15 +364,11 @@
 function getActiveSkillIds() {
 
   const skill =
-
     window.MindspaceSpatialSkill;
 
   if (
-
     !skill ||
-
     typeof skill.getActiveCharacterIds !== "function"
-
   ) {
 
     return new Set();
@@ -380,41 +376,10 @@ function getActiveSkillIds() {
   }
 
   return new Set(
-
     skill.getActiveCharacterIds()
-
   );
 
 }
-
-    const skill =
-      window.MindspaceSpatialSkill;
-
-    const ids = new Set();
-
-    if (
-
-      !skill ||
-
-      typeof skill.getStatus !== "function"
-
-    ) {
-
-      return ids;
-
-    }
-
-    const status = skill.getStatus();
-
-    for (const item of status.activeSkills || []) {
-
-      ids.add(String(item.characterId));
-
-    }
-
-    return ids;
-
-  }
 
  
 function getPauseReason(
