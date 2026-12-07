@@ -16,7 +16,7 @@
 
 const CONFIG = {
 
-  VERSION: "1.2.0",
+  VERSION: "1.3.0",
 
   INTERVAL: 100,
 
@@ -34,7 +34,17 @@ const CONFIG = {
   let history = [];
   let speechSnapshot = null;
   let timer = null;
+/***********************************************
+ * V1.3.0｜技能自動確認狀態
+ ***********************************************/
 
+let autoConfirming = false;
+
+let autoConfirmedCount = 0;
+
+let lastAutoConfirmedAt = 0;
+
+let lastAutoAttemptAt = 0;
   const state = {
     enabled: true,
     confirmedCount: 0,
@@ -133,13 +143,34 @@ const CONFIG = {
     speechSnapshot = null;
 
     request = {
-      roleId: String(pending.roleId),
-      part: pending.part,
-      style: pending.style,
-      createdAt: pending.createdAt,
-      cameraSession: status.cameraSession,
-      collectAfter: Date.now()
-    };
+
+  roleId: String(pending.roleId),
+
+  purpose: pending.purpose || "ATTACHMENT",
+
+  part: pending.part,
+
+  style: pending.style,
+
+  createdAt: pending.createdAt,
+
+  characterId: pending.characterId || null,
+
+  characterRevision:
+
+    pending.characterRevision || null,
+
+  identity: pending.identity || null,
+
+  trackId: pending.trackId,
+
+  trackBornAt: pending.trackBornAt,
+
+  cameraSession: status.cameraSession,
+
+  collectAfter: Date.now()
+
+};
 
     // 不沿用詢問之前的舊指向位置。
     anchorModule.clear();
@@ -345,17 +376,344 @@ function collect() {
   state.lastReason = "POINTING_READY";
 
 }
+/***********************************************
+ * V1.3.0｜技能指尖停留自動確認
+ ***********************************************/
 
-  function safeCollect() {
+function tryAutoConfirmSkill() {
 
-    try {
-      collect();
-      state.lastError = "";
-    } catch (error) {
-      clear("ERROR");
-      state.lastError = error.message;
-    }
+  if (
+
+    autoConfirming ||
+
+    !state.enabled ||
+
+    !authorized() ||
+
+    document.hidden ||
+
+    !request ||
+
+    request.purpose !== "SKILL"
+
+  ) {
+
+    return false;
+
   }
+
+  const now = Date.now();
+
+  if (now - lastAutoAttemptAt < 500) {
+
+    return false;
+
+  }
+
+  const companion = getCompanion();
+
+  const anchorModule = getAnchorModule();
+
+  if (
+
+    !companion ||
+
+    !anchorModule ||
+
+    typeof anchorModule.getSkillAnchor !==
+
+      "function"
+
+  ) {
+
+    return false;
+
+  }
+
+  const companionStatus =
+
+    companion.getStatus();
+
+  // 避免 AI 還在處理上一句語音時確認。
+
+  if (
+
+    companionStatus.busy ||
+
+    companionStatus.guiding ||
+
+    !companionStatus.enabled
+
+  ) {
+
+    return false;
+
+  }
+
+  const pending = getPending();
+
+  if (
+
+    !pending ||
+
+    pending.purpose !== "SKILL" ||
+
+    !requestMatches(pending)
+
+  ) {
+
+    return false;
+
+  }
+
+  const renderer =
+
+    window.MindspaceSpatialCharacter;
+
+  const character = renderer
+
+    ? renderer.getCharacter(
+
+        pending.characterId
+
+      )
+
+    : null;
+
+  // 角色圖片版本改變後，
+
+  // 不使用舊的定位資料。
+
+  if (
+
+    !character ||
+
+    character.revision !==
+
+      pending.characterRevision
+
+  ) {
+
+    state.lastReason =
+
+      "CHARACTER_REVISION_CHANGED";
+
+    return false;
+
+  }
+
+  const anchorStatus =
+
+    anchorModule.getStatus();
+
+  if (
+
+    !anchorStatus.running ||
+
+    anchorStatus.cameraSession !==
+
+      request.cameraSession
+
+  ) {
+
+    return false;
+
+  }
+
+  const selected =
+
+    anchorModule.getSkillAnchor({
+
+      roleId: request.roleId,
+
+      trackId: request.trackId,
+
+      trackBornAt: request.trackBornAt,
+
+      cameraSession: request.cameraSession,
+
+      collectAfter: request.collectAfter
+
+    });
+
+  if (!selected) {
+
+    state.lastReason =
+
+      "WAITING_STABLE_SKILL_POINT";
+
+    return false;
+
+  }
+
+  lastAutoAttemptAt = now;
+
+  const confirmingRequest = request;
+
+  autoConfirming = true;
+
+  try {
+
+    const position = Object.assign(
+
+      {},
+
+      selected,
+
+      {
+
+        roleId: String(pending.roleId),
+
+        confirmed: true,
+
+        confirmedAt: now,
+
+        source: "CHILD_POINTING",
+
+        purpose: "SKILL",
+
+        coordinateSpace:
+
+          "PHYSICAL_CREATION",
+
+        confirmationMode:
+
+          "AUTO_DWELL"
+
+      }
+
+    );
+
+    const result =
+
+      companion.confirmAnchor(position);
+
+    if (!result) {
+
+      state.lastReason =
+
+        "SKILL_CONFIRM_FAILED";
+
+      return false;
+
+    }
+
+    autoConfirmedCount++;
+
+    state.confirmedCount++;
+
+    lastAutoConfirmedAt = now;
+
+    state.lastConfirmed = clone({
+
+      roleId: position.roleId,
+
+      characterId: pending.characterId,
+
+      purpose: "SKILL",
+
+      part: pending.part,
+
+      position: position,
+
+      result: result
+
+    });
+
+    state.lastReason =
+
+      "SKILL_AUTO_CONFIRMED";
+
+    emit(
+
+      "mindspace:skill-anchor-auto-confirmed",
+
+      clone(state.lastConfirmed)
+
+    );
+
+    console.info(
+
+      "[Mindspace Anchor Bridge] 技能定位成功",
+
+      state.lastConfirmed
+
+    );
+
+    // 如果 Companion 已建立下一個部位，
+
+    // 不清除新的定位請求。
+
+    if (request === confirmingRequest) {
+
+      clear("SKILL_AUTO_CONFIRMED");
+
+    }
+
+    return true;
+
+  } catch (error) {
+
+    state.lastError = error.message;
+
+    console.error(
+
+      "[Mindspace Anchor Bridge]",
+
+      error
+
+    );
+
+    return false;
+
+  } finally {
+
+    autoConfirming = false;
+
+  }
+
+}
+ function safeCollect() {
+
+  try {
+
+    state.lastError = "";
+
+    // 保留原本的語音與定位資料收集。
+
+    collect();
+
+    // 只有技能定位才會自動確認。
+
+    if (
+
+      request &&
+
+      request.purpose === "SKILL"
+
+    ) {
+
+      tryAutoConfirmSkill();
+
+    }
+
+  } catch (error) {
+
+    clear("ERROR");
+
+    state.lastError = error.message;
+
+    console.error(
+
+      "[Mindspace Anchor Bridge]",
+
+      error
+
+    );
+
+  }
+
+}
 
  function choosePosition(now) {
 
@@ -504,7 +862,32 @@ function collect() {
       reason: reason
     };
   }
+// 技能使用獨立的即時停留確認，
+// 不使用原本保留的語音定位快照。
 
+if (
+
+  pending &&
+
+  pending.purpose === "SKILL"
+
+) {
+
+  const success = tryAutoConfirmSkill();
+
+  return {
+
+    success: success,
+
+    reason: success
+
+      ? "SKILL_AUTO_CONFIRMED"
+
+      : "WAITING_STABLE_SKILL_POINT"
+
+  };
+
+}
   function confirm(pending) {
 
     if (
@@ -654,6 +1037,11 @@ return {
       request: request ? clone(request) : null,
       historyCount: history.length,
       confirmedCount: state.confirmedCount,
+      autoConfirming: autoConfirming,
+
+autoConfirmedCount: autoConfirmedCount,
+
+lastAutoConfirmedAt: lastAutoConfirmedAt,
       rejectedCount: state.rejectedCount,
       lastConfirmed: state.lastConfirmed
         ? clone(state.lastConfirmed)
