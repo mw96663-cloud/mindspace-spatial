@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     MIN_CONFIDENCE: 0.30,
 
@@ -1054,97 +1054,169 @@ selectCharacter(id);
    * 前方角色優先被選取。
    ***********************************************/
 
-  function hitTest(point) {
 
-    const module = getCharacterModule();
+function hitTest(point) {
 
-    if (
+  const module = getCharacterModule();
 
-      !module ||
+  if (
 
-      !outputCanvas ||
+    !module ||
 
-      !point ||
+    !outputCanvas ||
 
-      !point.inside
+    !point ||
 
-    ) {
+    !point.inside
 
-      return null;
-
-    }
-
-    const characters = module.getCharacters()
-
-      .sort((a, b) => {
-
-        return a.position.y - b.position.y;
-
-      })
-
-      .reverse();
-
-    for (const character of characters) {
-
-      if (
-
-        !character.visible ||
-
-        character.opacity <= 0
-
-      ) {
-
-        continue;
-
-      }
-
-      const bounds = module.getBounds(
-
-        character.id,
-
-        outputCanvas.width,
-
-        outputCanvas.height
-
-      );
-
-      if (!bounds) continue;
-
-      const dx = point.x - bounds.centerX;
-
-      const dy = point.y - bounds.centerY;
-
-      const angle = -character.rotation;
-
-      const localX =
-
-        dx * Math.cos(angle) -
-
-        dy * Math.sin(angle);
-
-      const localY =
-
-        dx * Math.sin(angle) +
-
-        dy * Math.cos(angle);
-
-      if (
-
-        Math.abs(localX) <= bounds.width / 2 &&
-
-        Math.abs(localY) <= bounds.height / 2
-
-      ) {
-
-        return character;
-
-      }
-
-    }
+  ) {
 
     return null;
 
   }
+
+  const W = outputCanvas.width;
+
+  const H = outputCanvas.height;
+
+  const now = performance.now();
+
+  const characters = module.getCharacters()
+
+    .sort((a, b) => {
+
+      return a.position.y - b.position.y;
+
+    })
+
+    .reverse();
+
+  for (const character of characters) {
+
+    if (
+
+      !character.visible ||
+
+      character.opacity <= 0
+
+    ) {
+
+      continue;
+
+    }
+
+    const bounds = module.getBounds(
+
+      character.id,
+
+      W,
+
+      H
+
+    );
+
+    if (!bounds) continue;
+
+    const transform =
+
+      typeof module.getVisualTransform === "function"
+
+        ? module.getVisualTransform(
+
+            character.id,
+
+            W,
+
+            H,
+
+            now
+
+          )
+
+        : {
+
+            dx: 0,
+
+            dy: 0,
+
+            rotation: 0,
+
+            scale: 1,
+
+            opacity: 1
+
+          };
+
+    if (
+
+      transform.opacity <= 0 ||
+
+      transform.scale <= 0
+
+    ) {
+
+      continue;
+
+    }
+
+    const centerX =
+
+      bounds.centerX + transform.dx;
+
+    const centerY =
+
+      bounds.centerY + transform.dy;
+
+    const dx = point.x - centerX;
+
+    const dy = point.y - centerY;
+
+    const angle = -(
+
+      character.rotation +
+
+      transform.rotation
+
+    );
+
+    const localX =
+
+      (
+
+        dx * Math.cos(angle) -
+
+        dy * Math.sin(angle)
+
+      ) / transform.scale;
+
+    const localY =
+
+      (
+
+        dx * Math.sin(angle) +
+
+        dy * Math.cos(angle)
+
+      ) / transform.scale;
+
+    if (
+
+      Math.abs(localX) <= bounds.width / 2 &&
+
+      Math.abs(localY) <= bounds.height / 2
+
+    ) {
+
+      return character;
+
+    }
+
+  }
+
+  return null;
+
+}
+
 
   /***********************************************
    * 13｜選取狀態
@@ -1699,6 +1771,7 @@ selectCharacter(id);
       selectedId,
 
       dragging: Boolean(drag?.moved),
+      pointerHeld: Boolean(drag),
 
       linkedCount,
 
