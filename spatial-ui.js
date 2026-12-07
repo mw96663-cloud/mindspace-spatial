@@ -14,7 +14,7 @@
 
   "use strict";
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
 
   const $ = id => document.getElementById(id);
 
@@ -1249,20 +1249,21 @@ function drawTrackingOverlay(
       String(fullscreen)
     );
 
-    const loginPanel = $("spatialLoginPanel");
+   const loginPanel = $("spatialLoginPanel");
 
-    if (loginPanel && !loginPanel.hidden) {
+const loginRequired = Boolean(
 
-      $("ms-admin-details").open = true;
+  loginPanel &&
+  !loginPanel.hidden &&
+  (!ai || !ai.isAuthorized())
 
-      if (!drawerOpen) {
+);
 
-        setDrawer(true);
+companionButton.title = loginRequired
 
-      }
+  ? "請先至操作資訊的系統設定完成 AI 授權"
 
-    }
-
+  : "開啟或關閉陪玩姊姊";
   }
 
   /***********************************************
