@@ -25,12 +25,18 @@
 
 const CONFIG = {
 
-  VERSION: "1.1.0",
+  VERSION: "1.2.0",
 
   UPDATE_INTERVAL: 100,
 
   DWELL_TIME: 450,
+SKILL_DWELL_TIME: 800,
 
+SKILL_MIN_SAMPLES: 4,
+
+SKILL_MAX_SAMPLE_AGE: 350,
+
+SKILL_MAX_RELATIVE_MOVEMENT: 0.10,
   MIN_SAMPLES: 3,
 
   MAX_SAMPLE_GAP: 1000,
@@ -1441,7 +1447,201 @@ if (
    * 目前支援平移與尺寸變化。
    * 不支援真正的旋轉追蹤。
    ***********************************************/
+/***********************************************
+ * V1.2.0｜技能專用即時指尖定位
+ ***********************************************/
 
+function getSkillAnchor(requirements) {
+
+  if (
+
+    !requirements ||
+
+    !anchor ||
+
+    !candidate ||
+
+    !canRun() ||
+
+    !state.running ||
+
+    state.status !== "MATCHED"
+
+  ) {
+
+    return null;
+
+  }
+
+  const now = Date.now();
+
+  // 不允許使用先前保留的舊位置。
+
+  if (
+
+    now - anchor.updatedAt >
+
+      CONFIG.SKILL_MAX_SAMPLE_AGE ||
+
+    now - candidate.lastSampleAt >
+
+      CONFIG.SKILL_MAX_SAMPLE_AGE ||
+
+    now - anchor.detectedAt >
+
+      CONFIG.SKILL_MAX_SAMPLE_AGE
+
+  ) {
+
+    return null;
+
+  }
+
+  // 必須在 AI 詢問後重新指向。
+
+  if (
+
+    candidate.startedAt <
+
+      requirements.collectAfter ||
+
+    anchor.detectedAt <
+
+      requirements.collectAfter
+
+  ) {
+
+    return null;
+
+  }
+
+  // 確認目前指向的是指定角色。
+
+  if (
+
+    String(anchor.roleId) !==
+
+      String(requirements.roleId) ||
+
+    String(anchor.trackId) !==
+
+      String(requirements.trackId) ||
+
+    anchor.trackBornAt !==
+
+      requirements.trackBornAt ||
+
+    anchor.cameraSession !==
+
+      requirements.cameraSession ||
+
+    candidate.trackId !==
+
+      anchor.trackId ||
+
+    candidate.trackBornAt !==
+
+      anchor.trackBornAt
+
+  ) {
+
+    return null;
+
+  }
+
+  // 必須穩定停留至少 0.8 秒。
+
+  if (
+
+    anchor.dwellMs <
+
+      CONFIG.SKILL_DWELL_TIME ||
+
+    anchor.sampleCount <
+
+      CONFIG.SKILL_MIN_SAMPLES
+
+  ) {
+
+    return null;
+
+  }
+
+  const movement = Math.hypot(
+
+    candidate.initialRelative.u -
+
+      candidate.u,
+
+    candidate.initialRelative.v -
+
+      candidate.v
+
+  );
+
+  if (
+
+    movement >
+
+      CONFIG.SKILL_MAX_RELATIVE_MOVEMENT
+
+  ) {
+
+    return null;
+
+  }
+
+  // 再次確認原本的積木仍然存在。
+
+  const current = getAnchor();
+
+  if (!current) return null;
+
+  if (
+
+    !Number.isFinite(current.u) ||
+
+    !Number.isFinite(current.v) ||
+
+    current.u < 0 ||
+
+    current.u > 1 ||
+
+    current.v < 0 ||
+
+    current.v > 1
+
+  ) {
+
+    return null;
+
+  }
+
+  return Object.assign(
+
+    {},
+
+    current,
+
+    {
+
+      source: "CHILD_POINTING",
+
+      purpose: "SKILL",
+
+      coordinateSpace:
+
+        "PHYSICAL_CREATION",
+
+      dwellMs: anchor.dwellMs,
+
+      sampleCount: anchor.sampleCount
+
+    }
+
+  );
+
+}
 function resolvePosition(reference) {
 
   if (
@@ -1790,10 +1990,11 @@ function resolvePosition(reference) {
 
     getStatus: getStatus,
 
-    getAnchor: getAnchor,
+   getAnchor: getAnchor,
 
-    getCandidate: getCandidate,
+getSkillAnchor: getSkillAnchor,
 
+getCandidate: getCandidate,
     resolvePosition: resolvePosition,
 
     clear: function () {
