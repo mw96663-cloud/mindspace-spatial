@@ -1,5 +1,5 @@
 /*************************************************
- * Mindspace Spatial Identity V1.0.0
+ * Mindspace Spatial Identity V1.1.0
  *
  * STEP 02-D｜作品身分鎖定
  *
@@ -20,7 +20,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     UPDATE_INTERVAL: 100,
 
@@ -28,7 +28,7 @@
 
     FRAME_TIMEOUT: 1500,
 
-    OCCLUSION_GRACE: 8500,
+    OCCLUSION_GRACE: 10000,
 
     MIN_CONFIDENCE: 0.45,
 
@@ -325,7 +325,22 @@
       position: positionOf(track),
 
       confidence: track.confidence,
+      workerId: track.workerId,
 
+hasAppearance: Boolean(track.hasAppearance),
+
+reidentificationCount:
+  track.reidentificationCount || 0,
+
+identitySimilarity:
+  track.identitySimilarity || 0,
+
+reidentifiedAt:
+  track.reidentifiedAt || 0,
+
+recoveryCount: 0,
+
+lastRecoveredAt: null,
       createdAt: performance.now(),
 
       lastSeenAt: performance.now(),
@@ -456,45 +471,94 @@
    * 06｜更新可靠追蹤位置
    ***********************************************/
 
-  function updateRecord(record, track, now) {
+ function updateRecord(record, track, now) {
 
-    const next = positionOf(track);
+  const next = positionOf(track);
 
-    const recovered =
+  const previousCount =
+    record.reidentificationCount || 0;
 
-      record.status !== "TRACKING";
+  const currentCount =
+    track.reidentificationCount || 0;
 
-    const factor = recovered ? 1 : 0.35;
+  const workerRecovered =
+    currentCount > previousCount;
 
-    record.position.x +=
+  const recovered =
 
-      (next.x - record.position.x) * factor;
+    record.status !== "TRACKING" ||
 
-    record.position.y +=
+    workerRecovered;
 
-      (next.y - record.position.y) * factor;
+  const factor = recovered ? 1 : 0.35;
 
-    record.position.width +=
+  record.position.x +=
 
-      (next.width - record.position.width) *
+    (next.x - record.position.x) * factor;
 
-      factor;
+  record.position.y +=
 
-    record.position.height +=
+    (next.y - record.position.y) * factor;
 
-      (next.height - record.position.height) *
+  record.position.width +=
 
-      factor;
+    (next.width - record.position.width) * factor;
 
-    record.lastSeenAt = now;
+  record.position.height +=
 
-    record.confidence = track.confidence;
+    (next.height - record.position.height) * factor;
 
-    record.status = "TRACKING";
+  record.lastSeenAt = now;
 
-    record.visible = true;
+  record.confidence = track.confidence;
+
+  record.workerId = track.workerId;
+
+  record.hasAppearance =
+    Boolean(track.hasAppearance);
+
+  record.reidentificationCount =
+    currentCount;
+
+  record.identitySimilarity =
+    track.identitySimilarity || 0;
+
+  record.reidentifiedAt =
+    track.reidentifiedAt || 0;
+
+  record.status = "TRACKING";
+
+  record.visible = true;
+
+  if (workerRecovered) {
+
+    record.recoveryCount =
+
+      (record.recoveryCount || 0) + 1;
+
+    record.lastRecoveredAt = now;
+
+    emit(
+
+      "mindspace:identity-recovered",
+
+      serialize(record)
+
+    );
+
+    console.log(
+
+      "[Mindspace Identity] 恢復原本作品",
+
+      record.name || record.creationId,
+
+      record.identitySimilarity
+
+    );
 
   }
+
+}
 
 
   /***********************************************
@@ -717,7 +781,91 @@
   /***********************************************
    * 10｜取得右側預覽專用光圈
    ***********************************************/
+function hasOverlappingVisibleRecord(record) {
 
+  const a = record.position;
+
+  for (const other of records.values()) {
+
+    if (
+
+      other.creationId === record.creationId ||
+
+      other.cameraSession !== record.cameraSession ||
+
+      other.status !== "TRACKING" ||
+
+      !other.visible
+
+    ) {
+
+      continue;
+
+    }
+
+    const b = other.position;
+
+    const left = Math.max(
+
+      a.x - a.width / 2,
+
+      b.x - b.width / 2
+
+    );
+
+    const right = Math.min(
+
+      a.x + a.width / 2,
+
+      b.x + b.width / 2
+
+    );
+
+    const top = Math.max(
+
+      a.y - a.height / 2,
+
+      b.y - b.height / 2
+
+    );
+
+    const bottom = Math.min(
+
+      a.y + a.height / 2,
+
+      b.y + b.height / 2
+
+    );
+
+    const intersection =
+
+      Math.max(0, right - left) *
+
+      Math.max(0, bottom - top);
+
+    const union =
+
+      a.width * a.height +
+
+      b.width * b.height -
+
+      intersection;
+
+    const overlap =
+
+      intersection / Math.max(union, 0.000001);
+
+    if (overlap >= 0.45) {
+
+      return true;
+
+    }
+
+  }
+
+  return false;
+
+}
   function getOverlayTracks(width, height) {
 
     const result = [];
@@ -755,7 +903,20 @@
         continue;
 
       }
+ // 避免遮擋中的舊光圈與目前可見作品重疊。
+// 只隱藏舊光圈，不刪除作品，也不轉移角色身分。
 
+if (
+
+  occluded &&
+
+  hasOverlappingVisibleRecord(record)
+
+) {
+
+  continue;
+
+}
       const p = record.position;
 
       result.push({
@@ -824,7 +985,37 @@
       : null;
 
   }
+function getByTrack(
 
+  trackId,
+
+  trackBornAt,
+
+  cameraSession = getCameraSession()
+
+) {
+
+  const record = findByTrack(
+
+    {
+
+      id: trackId,
+
+      bornAt: trackBornAt
+
+    },
+
+    cameraSession
+
+  );
+
+  return record
+
+    ? serialize(record)
+
+    : null;
+
+}
   function getCreations() {
 
     return Array.from(
@@ -947,28 +1138,29 @@
    * 15｜公開接口
    ***********************************************/
 
-  window.MindspaceSpatialIdentity = {
+window.MindspaceSpatialIdentity = {
 
-    version: CONFIG.VERSION,
+  version: CONFIG.VERSION,
 
-    start,
+  start,
 
-    stop,
+  stop,
 
-    lockRole,
+  lockRole,
 
-    getCreation,
+  getCreation,
 
-    getByRole,
+  getByRole,
 
-    getCreations,
+  getByTrack,
 
-    getOverlayTracks,
+  getCreations,
 
-    getStatus
+  getOverlayTracks,
 
-  };
+  getStatus
 
+};
   start();
 
   console.log(
