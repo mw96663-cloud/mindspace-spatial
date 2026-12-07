@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.8.0",
+    VERSION: "2.0.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -108,7 +108,13 @@
   let pageActive = true;
 
   let lastInfoUpdate = 0;
+  /***********************************************
+ * V2.0.0｜獨立世界動畫狀態
+ ***********************************************/
 
+let worldFrameID = null;
+
+let worldAnimationRunning = false;
 
   /***********************************************
    * 02｜確認必要模組
@@ -1869,347 +1875,280 @@ if (window.MindspaceSpatialMask) {
    *
    * AI 辨識與畫面更新分離
    ***********************************************/
+  /***********************************************
+ * V2.0.0｜世界動畫生命週期
+ ***********************************************/
 
-  function spatialLoop(now) {
+function startWorldAnimation() {
 
-    if (!running) return;
+  if (worldAnimationRunning) return;
 
-    try {
+  worldAnimationRunning = true;
 
-      if (!AI.isAuthorized()) {
+  lastFrame = performance.now();
 
-        handleAuthRequired();
+  worldFrameID = requestAnimationFrame(
+    spatialLoop
+  );
 
-        return;
-
-      }
-
-      const dt = clamp(
-
-        (now - lastFrame) / 1000,
-
-        0,
-
-        0.05
-
-      );
-
-      lastFrame = now;
-
-      const time = now / 1000;
+}
 
 
-      // 更新 AI 追蹤資料
+function stopWorldAnimation() {
+
+  worldAnimationRunning = false;
+
+  if (worldFrameID !== null) {
+
+    cancelAnimationFrame(worldFrameID);
+
+    worldFrameID = null;
+
+  }
+
+}
+ function spatialLoop(now) {
+
+  worldFrameID = null;
+
+  if (!worldAnimationRunning) return;
+
+  try {
+
+    /*******************************************
+     * 01｜獨立世界時間
+     *******************************************/
+
+    const dt = clamp(
+
+      (now - lastFrame) / 1000,
+
+      0,
+
+      0.05
+
+    );
+
+    lastFrame = now;
+
+    const time = now / 1000;
+
+
+    /*******************************************
+     * 02｜攝影機授權檢查
+     *******************************************/
+
+    if (running && !AI.isAuthorized()) {
+
+      handleAuthRequired();
+
+    }
+
+
+    /*******************************************
+     * 03｜攝影機背景辨識
+     *
+     * 只有攝影機開啟時執行。
+     *******************************************/
+
+    if (running && AI.isAuthorized()) {
 
       Tracker.update(now);
 
-      activeTracks =
+      activeTracks = Tracker.getPixelTracks(
 
-        Tracker.getPixelTracks(W, H);
+        W,
+
+        H
+
+      );
 
       cleanTrackStates();
 
-/***********************************************
- * STEP 3.1｜自動作品掃描
- ***********************************************/
 
-if (window.MindspaceSpatialScan) {
+      /*****************************************
+       * 自動積木掃描
+       *****************************************/
 
-  window.MindspaceSpatialScan.update(
+      if (window.MindspaceSpatialScan) {
 
-    video,
-
-    activeTracks,
-
-    W,
-
-    H,
-
-    now
-
-  );
-
-}
-
-/***********************************************
- * STEP 3.4｜完整角色實體跟隨與自由控制
- ***********************************************/
-
-if (window.MindspaceSpatialCharacterControl) {
-
-  window.MindspaceSpatialCharacterControl.update(
-
-    video,
-
-    activeTracks,
-
-    W,
-
-    H,
-
-    now,
-
-    worldMode
-
-  );
-
-}
-
-      // 世界背景或鏡頭背景
-      // 世界背景或鏡頭背景
-
-      if (worldMode) {
-
-        /***********************************************
- * STEP 2.5｜OpenAI 世界背景
- ***********************************************/
-
-const environmentDrawn =
-
-  window.MindspaceSpatialEnvironment &&
-
-  window.MindspaceSpatialEnvironment.draw(
-
-    ctx,
-
-    W,
-
-    H,
-
-    now
-
-  );
-
-if (!environmentDrawn) {
-
-  original.drawWorld(time);
-
-}
-
-      } else if (video.readyState >= 2) {
-
-        ctx.drawImage(
+        window.MindspaceSpatialScan.update(
 
           video,
 
-          0,
-
-          0,
+          activeTracks,
 
           W,
 
-          H
+          H,
+
+          now
 
         );
 
-      } else {
-
-        original.drawWorld(time);
-
       }
 
+    } else {
 
-      // 每個作品各自觸發效果
+      activeTracks = [];
 
-      for (const track of activeTracks) {
-
-        growSpatialEnvironment(track, now);
-
-        emitParticles(track, now);
-
-        emitMovementWave(track, now);
-
-      }
-
-      assignTarget(null);
-
-
-      // 共用世界只更新一次
-
-      original.drawPlants(dt, time);
-
-      drawSpatialWaves(dt);
-
-      drawSpatialParticles(dt);
-
-      updateSpatialCreatures(dt, time);
-
-/***********************************************
- * V1.7.1｜原始積木即時預覽
- *
- * 01 尚未生成的作品顯示原始積木
- * 02 AI 生成期間保留原始積木
- * 03 數位角色載入完成後停止重複顯示
- * 04 不額外呼叫 AI API
- ***********************************************/
-
-if (
-
-  worldMode &&
-
-  window.MindspaceSpatialMask
-
-) {
-
-  const characterModule =
-    window.MindspaceSpatialCharacter;
-
-  const scanModule =
-    window.MindspaceSpatialScan;
-
-  const renderedCharacters =
-
-    characterModule &&
-
-    typeof characterModule.getCharacters === "function"
-
-      ? characterModule.getCharacters()
-
-      : [];
-
-  const currentCameraSession =
-
-    scanModule
-
-      ? scanModule.getStatus().cameraSession
-
-      : null;
-
-  const previewTracks = activeTracks.filter(
-    function(track) {
-
-      if (
-
-        !track.visible ||
-
-        track.state !== "detected" ||
-
-        track.alpha <= 0.1
-
-      ) {
-
-        return false;
-
-      }
-
-      const hasRenderedCharacter =
-        renderedCharacters.some(
-          function(character) {
-
-            return (
-
-              character.hasImage === true &&
-
-              character.visible !== false &&
-
-              character.linked === true &&
-
-              String(character.trackId) ===
-                String(track.id) &&
-
-              character.trackBornAt ===
-                track.bornAt &&
-
-              character.cameraSession ===
-                currentCameraSession
-
-            );
-
-          }
-        );
-
-      return !hasRenderedCharacter;
-
-    }
-  );
-
-  window.MindspaceSpatialMask.draw(
-
-    ctx,
-
-    video,
-
-    previewTracks,
-
-    W,
-
-    H,
-
-    now
-
-  );
-
-}
-     /***********************************************
- * V1.8.0｜辨識效果移至右側操作預覽
- ***********************************************/
-
-if (!window.MindspaceSpatialUI) {
-
-  for (const track of activeTracks) {
-
-    drawSpatialAura(track, time);
-
-    if (!worldMode) {
-
-      drawSpatialTracking(track);
+      trackStates.clear();
 
     }
 
-  }
 
-}
+    /*******************************************
+     * 04｜數位角色控制
+     *
+     * 不受攝影機開關限制。
+     *******************************************/
 
-    /***********************************************
- * STEP 3.3｜完整 AI 數位角色渲染
- ***********************************************/
+    if (window.MindspaceSpatialCharacterControl) {
 
-if (
+      window.MindspaceSpatialCharacterControl.update(
 
-  worldMode &&
+        video,
 
-  window.MindspaceSpatialCharacter
+        activeTracks,
 
-) {
+        W,
 
-  window.MindspaceSpatialCharacter.draw(
+        H,
 
-    ctx,
+        now,
 
-    W,
+        true
 
-    H,
+      );
 
-    now
+    }
 
-  );
 
-}
-      // 降低介面文字更新頻率
+    /*******************************************
+     * 05｜AI 心智世界背景
+     *******************************************/
 
-      if (now - lastInfoUpdate > 250) {
+    const environmentDrawn =
 
-        updateSpatialInfo();
+      window.MindspaceSpatialEnvironment &&
 
-        lastInfoUpdate = now;
+      window.MindspaceSpatialEnvironment.draw(
 
-      }
+        ctx,
 
-      frameID =
+        W,
 
-        requestAnimationFrame(spatialLoop);
+        H,
 
-    } catch (error) {
+        now
+
+      );
+
+
+    if (!environmentDrawn) {
+
+      original.drawWorld(time);
+
+    }
+
+
+    /*******************************************
+     * 06｜清除舊版實體視覺狀態
+     *******************************************/
+
+    assignTarget(null);
+
+
+    /*******************************************
+     * 07｜完整 AI 數位角色
+     *
+     * 即使攝影機關閉仍持續繪製。
+     *******************************************/
+
+    if (window.MindspaceSpatialCharacter) {
+
+      window.MindspaceSpatialCharacter.draw(
+
+        ctx,
+
+        W,
+
+        H,
+
+        now
+
+      );
+
+    }
+
+
+    /*******************************************
+     * 08｜降低診斷資訊更新頻率
+     *******************************************/
+
+    if (now - lastInfoUpdate > 250) {
+
+      updateSpatialInfo();
+
+      lastInfoUpdate = now;
+
+    }
+
+  } catch (error) {
+
+    console.error(
+
+      "[Mindspace World] 世界更新失敗",
+
+      error
+
+    );
+
+    stopWorldAnimation();
+
+    if (running || cameraStarting) {
 
       stopSpatialCamera(
 
-        "即時互動失敗：" + error.message
+        "世界更新失敗：" + error.message
+
+      );
+
+    } else {
+
+      setStatus(
+
+        "世界更新失敗：" + error.message
+
+      );
+
+    }
+
+  } finally {
+
+    /*******************************************
+     * 09｜獨立世界動畫循環
+     *******************************************/
+
+    if (
+
+      worldAnimationRunning &&
+
+      pageActive
+
+    ) {
+
+      worldFrameID = requestAnimationFrame(
+
+        spatialLoop
 
       );
 
     }
 
   }
+
+}
 
 
   /***********************************************
@@ -2456,9 +2395,15 @@ if (cameraManager) {
       canvas.height = H;
 
 
-      // 重置暫時世界
+     /***********************************************
+ * V2.0.0｜重新開啟攝影機時保留世界
+ ***********************************************/
 
-      resetSpatialWorld();
+activeTracks = [];
+
+trackStates.clear();
+
+assignTarget(null);
 
       running = true;
 
@@ -2487,21 +2432,21 @@ if (cameraManager) {
 
         },
 
-        onEnter(track) {
+       onEnter(track) {
 
-          if (
+  if (
 
-            session === cameraGeneration &&
+    session === cameraGeneration &&
 
-            running
+    running
 
-          ) {
+  ) {
 
-            onTrackEnter(track);
+    getTrackState(track);
 
-          }
+  }
 
-        },
+},
 
         onAuthRequired() {
 
@@ -2594,9 +2539,7 @@ if (cameraManager) {
 
       );
 
-      frameID =
-
-        requestAnimationFrame(spatialLoop);
+      startWorldAnimation();
 
     } catch (error) {
 
@@ -2797,39 +2740,43 @@ if (cameraManager) {
    * 33｜離開網頁
    ***********************************************/
 
-  window.addEventListener(
+ window.addEventListener(
 
-    "pagehide",
+  "pagehide",
 
-    function () {
+  function () {
 
-      pageActive = false;
+    pageActive = false;
 
-      stopSpatialCamera();
+    stopWorldAnimation();
 
-      passwordInput.value = "";
+    stopSpatialCamera();
+
+    passwordInput.value = "";
+
+  }
+
+);
+
+ window.addEventListener(
+
+  "pageshow",
+
+  function (event) {
+
+    pageActive = true;
+
+    startWorldAnimation();
+
+    if (event.persisted) {
+
+      initializeAI();
 
     }
 
-  );
+  }
 
-  window.addEventListener(
-
-    "pageshow",
-
-    function (event) {
-
-      pageActive = true;
-
-      if (event.persisted) {
-
-        initializeAI();
-
-      }
-
-    }
-
-  );
+);
 
 
   /***********************************************
@@ -2850,12 +2797,17 @@ if (cameraManager) {
 
       return {
 
-        version: CONFIG.VERSION,
+       version: CONFIG.VERSION,
 
-        running,
+running,
 
-        authorized: AI.isAuthorized(),
+cameraStarting,
 
+worldAnimationRunning,
+
+immersiveMode: true,
+
+authorized: AI.isAuthorized(),
         trackCount: activeTracks.length,
 
         particleCount:
@@ -2875,14 +2827,18 @@ if (cameraManager) {
   };
 
 
-  /***********************************************
-   * 35｜初始化
-   ***********************************************/
+/***********************************************
+ * 35｜初始化
+ ***********************************************/
 
-  startButton.disabled = true;
+startButton.disabled = true;
 
-  updateSpatialInfo();
+worldMode = true;
 
-  initializeAI();
+updateSpatialInfo();
+
+startWorldAnimation();
+
+initializeAI();
 
 })();
