@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.1",
+    VERSION: "1.3.0",
 
     MAX_QUEUE: 15,
 
@@ -770,12 +770,21 @@
 
           setStage("COMPLETED", {
 
-            characterId: character.id,
+  jobId: job.id,
 
-            scanId: character.scanId
+  characterId: character.id,
 
-          });
+  scanId: character.scanId,
 
+  revision: character.revision,
+
+  position: {
+
+    ...character.position
+
+  }
+
+});
           emit(
 
             "mindspace:character-ready",
@@ -1065,18 +1074,33 @@
 
   queue.push(job);
 
-  setStage("QUEUED", {
+ setStage("QUEUED", {
 
-    jobId: job.id,
+  jobId: job.id,
 
-    scanId: scan.id,
+  scanId: scan.id,
 
-    characterId: characterId,
+  characterId: characterId,
 
-    identity: scan.identity
+  identity: scan.identity,
 
-  });
+  roleId: scan.roleId,
 
+  trackId: scan.trackId,
+
+  trackBornAt: scan.trackBornAt,
+
+  cameraSession: scan.cameraSession,
+
+  position: {
+
+    ...scan.position
+
+  },
+
+  isRevision: Boolean(previous)
+
+});
   processQueue();
 
   return job.id;
