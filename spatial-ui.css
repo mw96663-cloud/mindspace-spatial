@@ -414,3 +414,322 @@ body.ms-ui-ready #exit {
     transition: none;
   }
 }
+/*************************************************
+ * Mindspace Spatial UI V1.2.0
+ * STEP 01-C｜完整對話紀錄
+ *************************************************/
+
+/* 隱藏舊版重複標題 */
+
+#ms-voice-container
+#mindspace-voice-panel > div:first-child {
+
+  display: none !important;
+
+}
+
+
+/* 隱藏舊版最近一次對話 */
+
+#ms-voice-container .voice-box {
+
+  display: none !important;
+
+}
+
+
+/* 保留語音狀態 */
+
+#ms-voice-container
+#mindspace-voice-status {
+
+  font-size: 12px;
+
+  color: #718078;
+
+  line-height: 1.5;
+
+}
+
+
+/* 保留文字輸入測試功能 */
+
+#ms-voice-container
+#mindspace-voice-input {
+
+  background: #f7f9f7;
+
+  border: 1px solid #e6ebe7;
+
+  border-radius: 10px;
+
+  color: #354139;
+
+  font-size: 13px;
+
+}
+
+
+#ms-voice-container
+#mindspace-voice-send {
+
+  background: #8eb49b !important;
+
+  color: white !important;
+
+}
+
+
+/* 對話紀錄標題 */
+
+.ms-conversation-header {
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  margin-top: 16px;
+
+  margin-bottom: 10px;
+
+  font-size: 12px;
+
+  font-weight: 700;
+
+  color: #53645a;
+
+}
+
+
+#ms-conversation-count {
+
+  color: #9aa59e;
+
+  font-size: 10px;
+
+  font-weight: 400;
+
+}
+
+
+/* 對話紀錄容器 */
+
+#ms-conversation-history {
+
+  display: flex;
+
+  flex-direction: column;
+
+  gap: 16px;
+
+  width: 100%;
+
+  min-height: 100px;
+
+  max-height: 340px;
+
+  padding: 12px 8px;
+
+  overflow-y: auto;
+
+  overflow-x: hidden;
+
+  overscroll-behavior: contain;
+
+  border: 1px solid #e6ebe7;
+
+  border-radius: 14px;
+
+  background: #f7f9f7;
+
+  scrollbar-width: thin;
+
+  scrollbar-color:
+    #c7d4cb transparent;
+
+}
+
+
+#ms-conversation-empty {
+
+  padding: 22px 8px;
+
+  text-align: center;
+
+  color: #94a39a;
+
+  font-size: 12px;
+
+  line-height: 1.8;
+
+}
+
+
+/* 每一則訊息 */
+
+.ms-message {
+
+  display: flex;
+
+  align-items: flex-start;
+
+  gap: 7px;
+
+  width: 100%;
+
+}
+
+
+.ms-message-companion {
+
+  justify-content: flex-start;
+
+}
+
+
+.ms-message-child {
+
+  justify-content: flex-end;
+
+}
+
+
+/* 陪玩姊姊頭像 */
+
+.ms-message-avatar {
+
+  width: 30px;
+
+  height: 30px;
+
+  flex-shrink: 0;
+
+  border-radius: 50%;
+
+  object-fit: cover;
+
+  border: 1px solid #ded6e8;
+
+  background: #eee5f5;
+
+}
+
+
+/* 訊息內容 */
+
+.ms-message-content {
+
+  display: flex;
+
+  flex-direction: column;
+
+  min-width: 0;
+
+  max-width: 85%;
+
+  gap: 5px;
+
+}
+
+
+.ms-message-meta {
+
+  display: flex;
+
+  align-items: center;
+
+  gap: 7px;
+
+  font-size: 10px;
+
+  color: #85938a;
+
+}
+
+
+.ms-message-meta time {
+
+  font-size: 9px;
+
+  color: #a3aea7;
+
+}
+
+
+.ms-message-child .ms-message-meta {
+
+  justify-content: flex-end;
+
+}
+
+
+/* 共用對話泡泡 */
+
+.ms-message-bubble {
+
+  padding: 10px 12px;
+
+  font-size: 13px;
+
+  line-height: 1.7;
+
+  white-space: pre-wrap;
+
+  overflow-wrap: anywhere;
+
+  color: #354139;
+
+}
+
+
+/* 陪玩姊姊對話 */
+
+.ms-message-companion
+.ms-message-bubble {
+
+  background: #eee8f5;
+
+  border-radius: 4px 14px 14px 14px;
+
+}
+
+
+/* 兒童對話 */
+
+.ms-message-child
+.ms-message-bubble {
+
+  background: #e1eee4;
+
+  border-radius: 14px 4px 14px 14px;
+
+}
+
+
+/* 小螢幕調整 */
+
+@media (max-width: 700px) {
+
+  #ms-conversation-history {
+
+    max-height: 280px;
+
+  }
+
+  .ms-message-bubble {
+
+    font-size: 12px;
+
+  }
+
+  .ms-message-avatar {
+
+    width: 26px;
+
+    height: 26px;
+
+  }
+
+}
