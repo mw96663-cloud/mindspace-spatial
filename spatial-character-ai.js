@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.4.0",
+    VERSION: "1.5.0",
 
     MAX_QUEUE: 15,
 
@@ -492,6 +492,15 @@ creationId: item.creationId || null,
 
       description: item.description,
 
+      lifeProfile: item.lifeProfile
+
+        ? JSON.parse(
+            JSON.stringify(item.lifeProfile)
+          )
+
+        : null,
+
+
       revision: item.revision,
 
       createdAt: item.createdAt,
@@ -700,6 +709,19 @@ roleId: scan.roleId,
 
 ].filter(Boolean).join("\n").slice(-2000),
 
+      lifeProfile:
+
+        previous && previous.lifeProfile
+
+          ? JSON.parse(
+              JSON.stringify(
+                previous.lifeProfile
+              )
+            )
+
+          : null,
+
+
       image: result.image,
 
       imageInfo: imageInfo,
@@ -754,6 +776,231 @@ roleId: scan.roleId,
    * 10｜依序處理生成工作
    ***********************************************/
 
+/*************************************************
+ * STEP 03-B1
+ * 角色生命特質獨立分析工作
+ *************************************************/
+
+async function updateLifeProfile(character, job) {
+
+  try {
+
+    const ai = getAI();
+
+    if (
+
+      !ai ||
+
+      typeof ai.analyzeLifeProfile !== "function"
+
+    ) {
+
+      throw new Error("生命特質分析接口尚未載入");
+
+    }
+
+    const characterId = character.id;
+
+    const revision = character.revision;
+
+    const startedAt = Date.now();
+
+    // 等待目前的 AI 對話完成。
+    // 不阻止已經生成的角色進入世界。
+
+    while (
+
+      ai.getImaginationStatus().textBusy
+
+    ) {
+
+      assertActive(job);
+
+      if (
+
+        Date.now() - startedAt > 90000
+
+      ) {
+
+        throw new Error("等待 AI 文字通道逾時");
+
+      }
+
+      await delay(250);
+
+    }
+
+    assertActive(job);
+
+    const current = characters.get(
+      characterId
+    );
+
+    if (
+
+      !current ||
+
+      current.revision !== revision
+
+    ) {
+
+      return null;
+
+    }
+
+    const description = [
+
+      current.lifeProfile
+
+        ? "既有生命特質：" +
+
+          JSON.stringify({
+
+            personality:
+              current.lifeProfile.personality,
+
+            movementType:
+              current.lifeProfile.movementType,
+
+            movementSpeed:
+              current.lifeProfile.movementSpeed,
+
+            energy:
+              current.lifeProfile.energy,
+
+            idleMotion:
+              current.lifeProfile.idleMotion,
+
+            restInterval:
+              current.lifeProfile.restInterval,
+
+            autonomy:
+              current.lifeProfile.autonomy
+
+          })
+
+        : "",
+
+      "角色創作描述：" +
+
+        current.description.slice(-1000),
+
+      "本次創作要求：" +
+
+        job.description.slice(-300),
+
+      "若兒童沒有要求改變既有活動特質，請保留原本設定。"
+
+    ].filter(Boolean).join("\n");
+
+    const profile = await ai.analyzeLifeProfile(
+
+      description
+
+    );
+
+    assertActive(job);
+
+    const latest = characters.get(
+      characterId
+    );
+
+    if (
+
+      !latest ||
+
+      latest.revision !== revision
+
+    ) {
+
+      return null;
+
+    }
+
+    latest.lifeProfile = JSON.parse(
+
+      JSON.stringify(profile)
+
+    );
+
+    emit(
+
+      "mindspace:character-life-ready",
+
+      {
+
+        characterId: characterId,
+
+        characterRevision: revision,
+
+        lifeProfile: JSON.parse(
+
+          JSON.stringify(profile)
+
+        )
+
+      }
+
+    );
+
+    console.info(
+
+      "[Mindspace Character AI] 生命特質建立完成",
+
+      {
+
+        characterId: characterId,
+
+        revision: revision,
+
+        lifeProfile: profile
+
+      }
+
+    );
+
+    return profile;
+
+  } catch (error) {
+
+    if (!error.cancelled) {
+
+      console.warn(
+
+        "[Mindspace Character AI] 生命特質分析未完成",
+
+        error.message
+
+      );
+
+      emit(
+
+        "mindspace:character-life-error",
+
+        {
+
+          characterId: character.id,
+
+          characterRevision: character.revision,
+
+          message: error.message
+
+        }
+
+      );
+
+    }
+
+    // 生命特質分析失敗，
+    // 不影響已經成功生成的角色。
+
+    return null;
+
+  }
+
+}
+
+
   async function processQueue() {
 
     if (running) return;
@@ -800,7 +1047,10 @@ roleId: scan.roleId,
             character
 
           );
-
+          updateLifeProfile(
+            character,
+            job
+          );
           console.info(
 
             "[Mindspace Character AI] 生成完成",
