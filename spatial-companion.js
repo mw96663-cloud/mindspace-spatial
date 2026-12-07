@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.10.0",
+    VERSION: "1.11.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -1692,7 +1692,227 @@ state.pending = {
     "local"
   );
 }
+/***********************************************
+ * V1.11.0｜兒童自主定義技能部位
+ ***********************************************/
 
+function askSkillPosition(skill, provenance) {
+
+  const role = getActiveRole();
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  if (
+
+    !state.enabled ||
+
+    !role ||
+
+    !role.characterId ||
+
+    !renderer ||
+
+    !skill ||
+
+    !Array.isArray(skill.effects)
+
+  ) {
+
+    return reply(
+
+      "我們先讓你的角色出現在世界裡，再幫它創造技能吧！",
+
+      "local"
+
+    );
+
+  }
+
+  const character = renderer.getCharacter(
+    role.characterId
+  );
+
+  if (!character) {
+
+    return reply(
+
+      "你的角色還在準備中，等它出現後我們再來創造技能喔！",
+
+      "local"
+
+    );
+
+  }
+
+  if (
+
+    !provenance ||
+
+    provenance.provider !== "OpenAI" ||
+
+    provenance.verified !== true ||
+
+    !provenance.responseId ||
+
+    !provenance.requestId
+
+  ) {
+
+    throw new Error(
+
+      "技能缺少可驗證的 OpenAI 來源"
+
+    );
+
+  }
+
+  const parts = [];
+
+  skill.effects.forEach(function(effect) {
+
+    if (effect.type === "MOTION") return;
+
+    const part = cleanText(effect.part);
+
+    if (
+
+      !part ||
+
+      /^(全身|整個身體|身體周圍|角色周圍|整體)$/
+        .test(part)
+
+    ) {
+
+      return;
+
+    }
+
+    if (!parts.includes(part)) {
+
+      parts.push(part);
+
+    }
+
+  });
+
+  // 全身型技能不需要額外指定位置。
+
+  if (!parts.length) {
+
+    return null;
+
+  }
+
+  const scanModule =
+    window.MindspaceSpatialScan;
+
+  const current =
+
+    scanModule &&
+
+    typeof scanModule.getCurrentIdentity ===
+      "function"
+
+      ? scanModule.getCurrentIdentity(role.id)
+
+      : null;
+
+  if (!current) {
+
+    return reply(
+
+      "可以把" +
+
+      (role.name || "你的作品") +
+
+      "放在鏡頭前嗎？我想看看它的" +
+
+      parts[0] +
+
+      "在哪裡。",
+
+      "local"
+
+    );
+
+  }
+
+  clearPending("new-skill-position");
+
+  state.pending = {
+
+    type: "ANCHOR",
+
+    purpose: "SKILL",
+
+    roleId: role.id,
+
+    characterId: role.characterId,
+
+    characterRevision: character.revision,
+
+    identity: current.identity,
+
+    trackId: current.trackId,
+
+    trackBornAt: current.trackBornAt,
+
+    cameraSession: current.cameraSession,
+
+    part: parts[0],
+
+    parts: parts,
+
+    partIndex: 0,
+
+    positions: [],
+
+    skill: clone(skill),
+
+    provenance: clone(provenance),
+
+    style: "SKILL_POSITION",
+
+    createdAt: Date.now()
+
+  };
+
+  emit(
+
+    "mindspace:companion-anchor-request",
+
+    clone(state.pending)
+
+  );
+
+  return reply(
+
+    "好呀！" +
+
+    (role.name || "你的角色") +
+
+    "的" +
+
+    parts[0] +
+
+    "在哪裡呢？可以用手指指給姊姊看嗎？",
+
+    "local",
+
+    {
+
+      purpose: "SKILL_POSITION",
+
+      characterId: role.characterId,
+
+      part: parts[0]
+
+    }
+
+  );
+
+}
  function confirmAnchor(position) {
 
   const pending = state.pending;
@@ -1772,6 +1992,203 @@ if (
   );
 
   return false;
+
+}
+   /***********************************************
+ * V1.11.0｜技能位置與造型位置分流
+ ***********************************************/
+
+if (pending.purpose === "SKILL") {
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  const character = renderer
+
+    ? renderer.getCharacter(
+        pending.characterId
+      )
+
+    : null;
+
+  if (
+
+    !character ||
+
+    character.revision !==
+      pending.characterRevision
+
+  ) {
+
+    clearPending("skill-character-changed");
+
+    reply(
+
+      "角色的造型改變了，我們重新找一次它的位置吧！",
+
+      "local"
+
+    );
+
+    return false;
+
+  }
+
+  const confirmedPosition = {
+
+    part: pending.part,
+
+    roleId: role.id,
+
+    characterId: pending.characterId,
+
+    characterRevision:
+      pending.characterRevision,
+
+    identity: pending.identity,
+
+    trackId: position.trackId,
+
+    trackBornAt: position.trackBornAt,
+
+    cameraSession: position.cameraSession,
+
+    x: position.x,
+
+    y: position.y,
+
+    u: position.u,
+
+    v: position.v,
+
+    confirmedAt: Date.now(),
+
+    source: "CHILD_POINTING",
+
+    coordinateSpace: "PHYSICAL_CREATION"
+
+  };
+
+  pending.positions.push(
+
+    confirmedPosition
+
+  );
+
+  emit(
+
+    "mindspace:skill-part-confirmed",
+
+    {
+
+      characterId: pending.characterId,
+
+      part: pending.part,
+
+      position: clone(confirmedPosition)
+
+    }
+
+  );
+
+  const nextIndex = pending.partIndex + 1;
+
+  if (nextIndex < pending.parts.length) {
+
+    pending.partIndex = nextIndex;
+
+    pending.part = pending.parts[nextIndex];
+
+    pending.createdAt = Math.max(
+
+      Date.now(),
+
+      pending.createdAt + 1
+
+    );
+
+    emit(
+
+      "mindspace:companion-anchor-request",
+
+      clone(pending)
+
+    );
+
+    reply(
+
+      "我知道了！那" +
+
+      (role.name || "它") +
+
+      "的" +
+
+      pending.part +
+
+      "又在哪裡呢？",
+
+      "local"
+
+    );
+
+    return {
+
+      purpose: "SKILL",
+
+      status: "WAITING_NEXT_PART",
+
+      position: confirmedPosition
+
+    };
+
+  }
+
+  const completed = {
+
+    purpose: "SKILL",
+
+    roleId: pending.roleId,
+
+    characterId: pending.characterId,
+
+    characterRevision:
+      pending.characterRevision,
+
+    skill: clone(pending.skill),
+
+    provenance: clone(pending.provenance),
+
+    positions: clone(pending.positions)
+
+  };
+
+  clearPending("skill-position-completed");
+
+  emit(
+
+    "mindspace:skill-position-completed",
+
+    completed
+
+  );
+
+  reply(
+
+    "原來是這裡呀！我知道你想讓技能從哪裡出現了！",
+
+    "local"
+
+  );
+
+  return {
+
+    purpose: "SKILL",
+
+    status: "POSITION_COMPLETED",
+
+    position: confirmedPosition
+
+  };
 
 }
   const attachment = {
@@ -3687,6 +4104,65 @@ if (
       responseId: result.responseId
 
     });
+
+  }
+
+}
+      /***********************************************
+ * V1.11.0｜技能先定位，再發動
+ ***********************************************/
+
+if (
+
+  command.intent === "ABILITY" &&
+
+  command.skill &&
+
+  command.skill.operation === "CREATE"
+
+) {
+
+  if (
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    !result.responseId ||
+
+    !result.requestId
+
+  ) {
+
+    throw new Error(
+
+      "沒有取得可驗證的 OpenAI 技能指令"
+
+    );
+
+  }
+
+  const positionRequest = askSkillPosition(
+
+    command.skill,
+
+    {
+
+      provider: "OpenAI",
+
+      verified: true,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId
+
+    }
+
+  );
+
+  if (positionRequest) {
+
+    return positionRequest;
 
   }
 
