@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     MAX_ACTIVE: 24,
 
@@ -908,12 +908,47 @@ if (
 
     for (const item of active.values()) {
 
-      if (
+   if (
 
-        item.characterId !== String(characterId)
+  item.characterId !== String(characterId)
 
-      ) continue;
+) continue;
 
+const character = getCharacter(characterId);
+
+if (
+
+  !character ||
+
+  character.revision !==
+
+    item.characterRevision
+
+) {
+
+  continue;
+
+}
+
+const elapsed = now - item.startedAt;
+
+const duration = item.repeat
+
+  ? CONFIG.MAX_REPEAT_TIME
+
+  : item.duration * 1000;
+
+if (
+
+  elapsed < 0 ||
+
+  elapsed >= duration
+
+) {
+
+  continue;
+
+}
       for (const effect of item.effects) {
 
         if (effect.type !== "MOTION") {
@@ -1082,17 +1117,39 @@ if (
 
   ) {
 
-    const transform = getTransform(
+   
+const renderer = getRenderer();
 
-      item.characterId,
+const transform =
 
-      W,
+  renderer &&
 
-      H,
+  typeof renderer.getVisualTransform === "function"
 
-      now
+    ? renderer.getVisualTransform(
 
-    );
+        item.characterId,
+
+        W,
+
+        H,
+
+        now
+
+      )
+
+    : getTransform(
+
+        item.characterId,
+
+        W,
+
+        H,
+
+        now
+
+      );
+
 
     const anchor = effect.anchor || {
 
@@ -2618,6 +2675,73 @@ if (
    * 21｜診斷資料
    ***********************************************/
 
+/*************************************************
+ * STEP 03-B3
+ * 取得正在發動技能的角色
+ *************************************************/
+
+function getActiveCharacterIds(
+
+  now = performance.now()
+
+) {
+
+  const ids = new Set();
+
+  for (const item of active.values()) {
+
+    const character = getCharacter(
+
+      item.characterId
+
+    );
+
+    if (
+
+      !character ||
+
+      character.revision !==
+
+        item.characterRevision
+
+    ) {
+
+      continue;
+
+    }
+
+    const elapsed =
+
+      now - item.startedAt;
+
+    const duration = item.repeat
+
+      ? CONFIG.MAX_REPEAT_TIME
+
+      : item.duration * 1000;
+
+    if (
+
+      elapsed >= 0 &&
+
+      elapsed < duration
+
+    ) {
+
+      ids.add(
+
+        String(item.characterId)
+
+      );
+
+    }
+
+  }
+
+  return Array.from(ids);
+
+}
+
   function getStatus() {
 
     return {
@@ -2669,6 +2793,7 @@ if (
    ***********************************************/
 
   window.MindspaceSpatialSkill = {
+    getActiveCharacterIds: getActiveCharacterIds,
 
     version: CONFIG.VERSION,
 
