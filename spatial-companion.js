@@ -2068,7 +2068,74 @@ if (pending.purpose === "SKILL") {
     coordinateSpace: "PHYSICAL_CREATION"
 
   };
+/*************************************************
+ * 技能部位｜即時實體影像快照
+ *************************************************/
 
+try {
+
+  if (
+
+    !scanModule ||
+
+    typeof scanModule.captureSkillReference !==
+      "function"
+
+  ) {
+
+    throw new Error(
+      "技能定位影像接口尚未載入"
+    );
+
+  }
+
+  const reference =
+    scanModule.captureSkillReference(
+      confirmedPosition
+    );
+
+  if (
+
+    !reference ||
+
+    !reference.rawImage ||
+
+    !reference.markedImage ||
+
+    reference.identity !==
+      confirmedPosition.identity
+
+  ) {
+
+    throw new Error(
+      "技能定位影像不完整"
+    );
+
+  }
+
+  confirmedPosition.reference = reference;
+
+} catch (error) {
+
+  console.warn(
+
+    "[Mindspace Skill Reference]",
+
+    error.message
+
+  );
+
+  reply(
+
+    "姊姊還沒看清楚，可以再指一次這個地方嗎？",
+
+    "local"
+
+  );
+
+  return false;
+
+}
   pending.positions.push(
 
     confirmedPosition
