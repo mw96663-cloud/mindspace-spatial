@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.12.0",
+    VERSION: "1.13.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -2744,6 +2744,37 @@ worldMemory: window.MindspaceSpatialEnvironment
           questions: role.guidance.questions.slice(-5)
         },
         abilities: role.abilities.slice(-5),
+       skillMemory:
+
+  window.MindspaceSpatialSkillMemory &&
+
+  role.characterId
+
+    ? window.MindspaceSpatialSkillMemory
+
+        .getPromptMemory(
+          role.characterId
+        )
+
+    : [],
+
+bodyParts:
+
+  window.MindspaceSpatialBodyMemory &&
+
+  role.characterId
+
+    ? window.MindspaceSpatialBodyMemory
+
+        .getParts(role.characterId)
+
+        .map(function(item) {
+
+          return item.part;
+
+        })
+
+    : [],
         environment: role.environment.slice(-3),
         story: role.story.slice(-3)
       } : null,
@@ -4290,17 +4321,15 @@ if (
   }
 
 }
-      /***********************************************
- * V1.11.0｜技能先定位，再發動
+     /***********************************************
+ * V1.13.0｜完整技能記憶與語音控制
  ***********************************************/
 
 if (
 
   command.intent === "ABILITY" &&
 
-  command.skill &&
-
-  command.skill.operation === "CREATE"
+  command.skill
 
 ) {
 
@@ -4324,27 +4353,239 @@ if (
 
   }
 
+  const provenance = {
+
+    provider: "OpenAI",
+
+    verified: true,
+
+    responseId: result.responseId,
+
+    requestId: result.requestId
+
+  };
+
+  const skillMemory =
+    window.MindspaceSpatialSkillMemory;
+
+  const skillModule =
+    window.MindspaceSpatialSkill;
+
+  const positionModule =
+    window.MindspaceSpatialSkillPosition;
+
+  const currentRole = getActiveRole();
+
+  if (
+
+    !currentRole ||
+
+    !currentRole.characterId ||
+
+    !skillMemory ||
+
+    !skillModule
+
+  ) {
+
+    return reply(
+
+      "我們先讓角色出現在世界裡，再一起玩技能吧！",
+
+      "local"
+
+    );
+
+  }
+
+  const characterId =
+    currentRole.characterId;
+
+  const requested = command.skill;
+
+  if (requested.operation === "CLARIFY") {
+
+    return reply(
+
+      cleanText(command.reply) ||
+
+      "你想讓它使用哪一個技能呢？",
+
+      "OpenAI",
+
+      {
+
+        responseId: result.responseId,
+
+        requestId: result.requestId
+
+      }
+
+    );
+
+  }
+
+  let resolved;
+
+  try {
+
+    resolved = skillMemory.resolveCommand(
+
+      characterId,
+
+      requested
+
+    );
+
+  } catch (error) {
+
+    return reply(
+
+      "姊姊還找不到你說的技能，可以再告訴我是哪一個嗎？",
+
+      "local"
+
+    );
+
+  }
+
+  // 新指令取代同角色尚未完成的定位工作。
+
+  if (positionModule) {
+
+    positionModule.cancelCharacter(
+      characterId
+    );
+
+  }
+
+  clearPending("skill-command");
+
+  /*********************************************
+   * 停止技能
+   *********************************************/
+
+  if (resolved.operation === "STOP") {
+
+    skillModule.stop(
+
+      characterId,
+
+      resolved.name
+
+    );
+
+    return reply(
+
+      "好呀！" +
+
+      (currentRole.name || "你的角色") +
+
+      "先停止" +
+
+      resolved.name +
+
+      "囉！",
+
+      "local"
+
+    );
+
+  }
+
+  /*********************************************
+   * CREATE / PLAY / MODIFY
+   *
+   * 共用原本的身體部位記憶。
+   *********************************************/
+
   const positionRequest = askSkillPosition(
 
-    command.skill,
+    resolved,
 
-    {
-
-      provider: "OpenAI",
-
-      verified: true,
-
-      responseId: result.responseId,
-
-      requestId: result.requestId
-
-    }
+    provenance
 
   );
 
   if (positionRequest) {
 
     return positionRequest;
+
+  }
+
+  /*********************************************
+   * 不需要指定部位的技能直接發動。
+   *********************************************/
+
+  try {
+
+    const skillId = skillModule.play(
+
+      characterId,
+
+      resolved,
+
+      provenance,
+
+      []
+
+    );
+
+    if (!skillId) {
+
+      throw new Error(
+
+        "技能未成功發動"
+
+      );
+
+    }
+
+    return reply(
+
+      "好呀！" +
+
+      (currentRole.name || "你的角色") +
+
+      "開始使用" +
+
+      resolved.name +
+
+      "囉！",
+
+      "local",
+
+      {
+
+        purpose: "SKILL_PLAYED",
+
+        skillId: skillId,
+
+        responseId: result.responseId,
+
+        requestId: result.requestId
+
+      }
+
+    );
+
+  } catch (error) {
+
+    console.warn(
+
+      "[Mindspace Companion] 技能發動失敗",
+
+      error.message
+
+    );
+
+    return reply(
+
+      "這次技能還沒有成功出現，我們再試一次吧！",
+
+      "local"
+
+    );
 
   }
 
