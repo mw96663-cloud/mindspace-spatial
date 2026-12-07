@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MIN_CONFIDENCE: 0.30,
 
@@ -286,71 +286,111 @@
    * 避免新積木誤控制舊角色。
    ***********************************************/
 
-  function findMatchingTrack(
+ function findMatchingTrack(
 
-    character,
+  character,
 
-    tracks,
+  tracks,
 
-    cameraSession
+  cameraSession
+
+) {
+
+  if (
+
+    character.cameraSession !== cameraSession
 
   ) {
 
+    return null;
+
+  }
+
+  const identityModule =
+    window.MindspaceSpatialIdentity;
+
+  return tracks.find(track => {
+
+    if (!track) return false;
+
+    const sameTrack =
+
+      String(track.id) ===
+
+        String(character.trackId) &&
+
+      track.bornAt ===
+
+        character.trackBornAt;
+
+    if (!sameTrack) return false;
+
+    // 額外確認固定作品身分。
+    // 不允許不同作品誤控制既有角色。
+
     if (
 
-      character.cameraSession !== cameraSession
+      character.creationId &&
+
+      identityModule &&
+
+      typeof identityModule.getByTrack === "function"
 
     ) {
 
-      return null;
+      const creation = identityModule.getByTrack(
 
-    }
+        track.id,
 
-    return tracks.find(track => {
+        track.bornAt,
 
-      return Boolean(
-
-        track &&
-
-        String(track.id) ===
-
-          String(character.trackId) &&
-
-        track.bornAt ===
-
-          character.trackBornAt &&
-
-        track.visible === true &&
-
-        track.state === "detected" &&
-
-        track.confidence >=
-
-          CONFIG.MIN_CONFIDENCE &&
-
-        track.alpha >=
-
-          CONFIG.MIN_ALPHA &&
-
-        Number.isFinite(track.x) &&
-
-        Number.isFinite(track.y) &&
-
-        track.rect &&
-
-        Number.isFinite(track.rect.width) &&
-
-        Number.isFinite(track.rect.height) &&
-
-        track.rect.width > 0 &&
-
-        track.rect.height > 0
+        cameraSession
 
       );
 
-    }) || null;
+      if (
 
-  }
+        creation &&
+
+        creation.creationId !== character.creationId
+
+      ) {
+
+        return false;
+
+      }
+
+    }
+
+    return Boolean(
+
+      track.visible === true &&
+
+      track.state === "detected" &&
+
+      track.confidence >= CONFIG.MIN_CONFIDENCE &&
+
+      track.alpha >= CONFIG.MIN_ALPHA &&
+
+      Number.isFinite(track.x) &&
+
+      Number.isFinite(track.y) &&
+
+      track.rect &&
+
+      Number.isFinite(track.rect.width) &&
+
+      Number.isFinite(track.rect.height) &&
+
+      track.rect.width > 0 &&
+
+      track.rect.height > 0
+
+    );
+
+  }) || null;
+
+}
 
   /***********************************************
    * 06｜實體位置與尺寸同步
