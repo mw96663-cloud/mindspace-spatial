@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.7.1",
+    VERSION: "1.8.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2140,19 +2140,25 @@ if (
   );
 
 }
-      // 繪製各作品獨立光暈
+     /***********************************************
+ * V1.8.0｜辨識效果移至右側操作預覽
+ ***********************************************/
 
-      for (const track of activeTracks) {
+if (!window.MindspaceSpatialUI) {
 
-        drawSpatialAura(track, time);
+  for (const track of activeTracks) {
 
-        if (!worldMode) {
+    drawSpatialAura(track, time);
 
-          drawSpatialTracking(track);
+    if (!worldMode) {
 
-        }
+      drawSpatialTracking(track);
 
-      }
+    }
+
+  }
+
+}
 
     /***********************************************
  * STEP 3.3｜完整 AI 數位角色渲染
