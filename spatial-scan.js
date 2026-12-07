@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     UPDATE_INTERVAL: 100,
 
@@ -490,7 +490,7 @@
       id: item.id,
 
       identity: item.identity,
-
+creationId: item.creationId || null,
       roleId: item.roleId,
 
       trackId: item.trackId,
@@ -547,7 +547,26 @@
   function capture(video, track, W, H) {
 
     const identity = identityOf(track);
+const identityModule =
+  window.MindspaceSpatialIdentity;
 
+const creation =
+
+  identityModule &&
+
+  typeof identityModule.getByTrack === "function"
+
+    ? identityModule.getByTrack(
+
+        track.id,
+
+        track.bornAt,
+
+        cameraSession
+
+      )
+
+    : null;
     if (scannedIdentities.has(identity)) {
 
       return null;
@@ -612,10 +631,13 @@
 
       id: id,
 
-      identity: identity,
+     identity: identity,
 
-      roleId: String(track.id),
+creationId: creation
+  ? creation.creationId
+  : null,
 
+roleId: String(track.id),
       cameraSession: cameraSession,
 
       status: "SCANNED"
