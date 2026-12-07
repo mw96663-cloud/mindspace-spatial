@@ -32,7 +32,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_PARTS: 4,
 
@@ -648,7 +648,15 @@ function resolveExistingAnchors(
 
       !detail.skill ||
 
-      detail.skill.operation !== "CREATE" ||
+      ![
+
+  "CREATE",
+
+  "PLAY",
+
+  "MODIFY"
+
+].includes(detail.skill.operation) ||
 
       !Array.isArray(detail.skill.effects) ||
 
