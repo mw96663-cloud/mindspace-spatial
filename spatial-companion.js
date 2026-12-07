@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.11.0",
+    VERSION: "1.12.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -1803,7 +1803,113 @@ function askSkillPosition(skill, provenance) {
     return null;
 
   }
+/***********************************************
+ * V1.12.0｜優先使用角色部位記憶
+ ***********************************************/
 
+const bodyMemory =
+  window.MindspaceSpatialBodyMemory;
+
+if (!bodyMemory) {
+
+  throw new Error(
+
+    "角色部位記憶模組尚未載入"
+
+  );
+
+}
+
+const requiredParts = parts.slice();
+
+const remembered = bodyMemory.resolveParts(
+
+  role.characterId,
+
+  character.revision,
+
+  requiredParts
+
+);
+
+
+// 所有部位都已經記憶。
+// 不需要實體積木，也不需要食指定位。
+
+if (remembered.allKnown) {
+
+  try {
+
+    const skillId = bodyMemory.playRemembered(
+
+      role.characterId,
+
+      character.revision,
+
+      skill,
+
+      provenance,
+
+      requiredParts
+
+    );
+
+    return reply(
+
+      "好呀！" +
+
+      (role.name || "你的角色") +
+
+      "的新技能已經出現囉！",
+
+      "local",
+
+      {
+
+        purpose: "SKILL_PLAYED",
+
+        skillId: skillId,
+
+        source: "BODY_MEMORY"
+
+      }
+
+    );
+
+  } catch (error) {
+
+    console.warn(
+
+      "[Mindspace Companion] 部位記憶技能失敗",
+
+      error.message
+
+    );
+
+    return reply(
+
+      "這次技能還沒有成功出現，我們再試一次好嗎？",
+
+      "local"
+
+    );
+
+  }
+
+}
+
+
+// 只保留尚未記憶的部位。
+
+parts.splice(
+
+  0,
+
+  parts.length,
+
+  ...remembered.missing
+
+);
   const scanModule =
     window.MindspaceSpatialScan;
 
@@ -1860,13 +1966,15 @@ function askSkillPosition(skill, provenance) {
 
     cameraSession: current.cameraSession,
 
-    part: parts[0],
+   part: parts[0],
 
-    parts: parts,
+parts: parts,
 
-    partIndex: 0,
+requiredParts: requiredParts,
 
-    positions: [],
+partIndex: 0,
+
+positions: [],
 
     skill: clone(skill),
 
@@ -2225,8 +2333,15 @@ try {
 
     provenance: clone(pending.provenance),
 
-    positions: clone(pending.positions)
+   requiredParts: clone(
 
+  pending.requiredParts ||
+
+  pending.parts
+
+),
+
+positions: clone(pending.positions)
   };
 
   clearPending("skill-position-completed");
