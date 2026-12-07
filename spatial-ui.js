@@ -14,7 +14,7 @@
 
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
 
   const $ = id => document.getElementById(id);
 
@@ -489,9 +489,21 @@
         height
       );
 
-      placeholder.hidden = true;
+     placeholder.hidden = true;
 
-      drawHands(context, width, height);
+// 積木辨識框與光圈
+drawTrackingOverlay(
+  context,
+  width,
+  height
+);
+
+// MediaPipe 手部骨架
+drawHands(
+  context,
+  width,
+  height
+);
 
     } else {
 
@@ -511,7 +523,400 @@
 
   }
 
+/***********************************************
+ * 04.1｜積木辨識框與定位光圈
+ *
+ * 01 共用既有 Roboflow 追蹤資料
+ * 02 不增加 AI API 呼叫
+ * 03 每個作品獨立辨識框
+ * 04 每個作品獨立定位光圈
+ * 05 保留作品 ID 與辨識信心值
+ ***********************************************/
 
+const TRACK_COLORS = [
+
+  "#ffda91",
+  "#87ebd7",
+  "#b7afff",
+  "#ffadc3",
+  "#9bd5ff",
+  "#dcf5a0"
+
+];
+
+function drawTrackingOverlay(
+  context,
+  width,
+  height
+) {
+
+  const tracker =
+    window.MindspaceSpatialTracker;
+
+  if (
+
+    !tracker ||
+
+    typeof tracker.getPixelTracks !== "function"
+
+  ) {
+
+    return;
+
+  }
+
+  const status = tracker.getStatus();
+
+  if (!status.running) return;
+
+  const tracks = tracker.getPixelTracks(
+    width,
+    height
+  );
+
+  if (!Array.isArray(tracks)) return;
+
+  const now = performance.now();
+
+  context.save();
+
+  try {
+
+    tracks.forEach(function (track) {
+
+      if (
+
+        !track.visible ||
+
+        !track.rect ||
+
+        track.alpha <= 0.1
+
+      ) {
+
+        return;
+
+      }
+
+      const rect = track.rect;
+
+      const x = rect.x + rect.width / 2;
+
+      const y = rect.y + rect.height / 2;
+
+      const radius = Math.max(
+
+        18,
+
+        Math.min(
+
+          Math.hypot(
+            rect.width,
+            rect.height
+          ) * 0.5 + 8,
+
+          Math.min(width, height) * 0.35
+
+        )
+
+      );
+
+      const colorIndex =
+
+        Math.abs(Number(track.id) - 1) %
+
+        TRACK_COLORS.length;
+
+      const color =
+
+        TRACK_COLORS[colorIndex] ||
+
+        TRACK_COLORS[0];
+
+      const alpha = Math.max(
+
+        0,
+
+        Math.min(
+          1,
+          Number(track.alpha) || 0
+        )
+
+      );
+
+      const pulse =
+
+        Math.sin(now * 0.003) * 3;
+
+      context.save();
+
+      context.globalAlpha = alpha;
+
+      /*****************************************
+       * A｜作品外圍柔和光暈
+       *****************************************/
+
+      const gradient =
+
+        context.createRadialGradient(
+
+          x,
+
+          y,
+
+          radius * 0.3,
+
+          x,
+
+          y,
+
+          radius * 1.4
+
+        );
+
+      gradient.addColorStop(
+
+        0,
+
+        color + "00"
+
+      );
+
+      gradient.addColorStop(
+
+        0.65,
+
+        color + "20"
+
+      );
+
+      gradient.addColorStop(
+
+        1,
+
+        color + "00"
+
+      );
+
+      context.fillStyle = gradient;
+
+      context.beginPath();
+
+      context.arc(
+
+        x,
+
+        y,
+
+        radius * 1.4,
+
+        0,
+
+        Math.PI * 2
+
+      );
+
+      context.fill();
+
+
+      /*****************************************
+       * B｜作品定位光圈
+       *****************************************/
+
+      context.strokeStyle = color;
+
+      context.lineWidth = 1.8;
+
+      context.shadowColor = color;
+
+      context.shadowBlur = 8;
+
+      context.beginPath();
+
+      context.arc(
+
+        x,
+
+        y,
+
+        radius + pulse,
+
+        0,
+
+        Math.PI * 2
+
+      );
+
+      context.stroke();
+
+      context.shadowBlur = 0;
+
+
+      /*****************************************
+       * C｜外圍定位刻度
+       *****************************************/
+
+      context.lineWidth = 1.5;
+
+      for (let i = 0; i < 4; i++) {
+
+        const angle =
+
+          i * Math.PI / 2;
+
+        const inner = radius + 4;
+
+        const outer = radius + 10;
+
+        context.beginPath();
+
+        context.moveTo(
+
+          x + Math.cos(angle) * inner,
+
+          y + Math.sin(angle) * inner
+
+        );
+
+        context.lineTo(
+
+          x + Math.cos(angle) * outer,
+
+          y + Math.sin(angle) * outer
+
+        );
+
+        context.stroke();
+
+      }
+
+
+      /*****************************************
+       * D｜積木辨識框
+       *****************************************/
+
+      context.strokeStyle =
+
+        track.state === "detected"
+
+          ? "#75ffc0"
+
+          : "#ffe2a0";
+
+      context.lineWidth = 1.5;
+
+      context.setLineDash([5, 4]);
+
+      context.strokeRect(
+
+        rect.x,
+
+        rect.y,
+
+        rect.width,
+
+        rect.height
+
+      );
+
+      context.setLineDash([]);
+
+
+      /*****************************************
+       * E｜作品 ID 與辨識信心值
+       *****************************************/
+
+      const confidence =
+
+        Math.round(
+
+          (Number(track.confidence) || 0)
+
+          * 100
+
+        );
+
+      const label =
+
+        "ID " +
+
+        track.id +
+
+        " · " +
+
+        confidence +
+
+        "%";
+
+      context.font = "12px Arial";
+
+      context.textBaseline = "middle";
+
+      const labelWidth =
+
+        context.measureText(label).width + 12;
+
+      const labelX = Math.max(
+
+        0,
+
+        Math.min(
+
+          rect.x,
+
+          width - labelWidth
+
+        )
+
+      );
+
+      const labelY = Math.max(
+
+        0,
+
+        rect.y - 22
+
+      );
+
+      context.fillStyle =
+
+        "rgba(8,24,20,0.85)";
+
+      context.fillRect(
+
+        labelX,
+
+        labelY,
+
+        labelWidth,
+
+        19
+
+      );
+
+      context.fillStyle = "#b6ffdc";
+
+      context.fillText(
+
+        label,
+
+        labelX + 6,
+
+        labelY + 9.5
+
+      );
+
+      context.restore();
+
+    });
+
+  } finally {
+
+    context.restore();
+
+  }
+
+}
   /***********************************************
    * 05｜MediaPipe 手部骨架
    ***********************************************/
