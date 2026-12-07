@@ -3616,6 +3616,136 @@ function validateSkillCommand(skill) {
   });
 
 }
+  
+/***********************************************
+ * STEP 03-A4
+ * OpenAI 世界與技能記憶容量管理
+ ***********************************************/
+
+function prepareUnderstandContext(context) {
+
+  const MAX_LENGTH = 6000;
+
+  const data = JSON.parse(
+    JSON.stringify(context || {})
+  );
+
+  function length() {
+    return JSON.stringify(data).length;
+  }
+
+  if (length() <= MAX_LENGTH) {
+    return data;
+  }
+
+  const role = data.activeRole;
+
+  // 優先保留目前角色的身分與最近使用的技能。
+
+  if (
+    role &&
+    Array.isArray(role.skillMemory)
+  ) {
+
+    role.skillMemory.sort(
+      function(a, b) {
+
+        return Number(Boolean(b.lastUsed)) -
+          Number(Boolean(a.lastUsed));
+
+      }
+    );
+
+    role.skillMemory.forEach(
+      function(item) {
+
+        item.description = String(
+          item.description || ""
+        ).slice(0, 40);
+
+      }
+    );
+
+  }
+
+  if (length() <= MAX_LENGTH) {
+    return data;
+  }
+
+  // 精簡非核心世界記憶。
+
+  if (
+    data.worldMemory &&
+    Array.isArray(data.worldMemory.elements)
+  ) {
+
+    while (
+      length() > MAX_LENGTH &&
+      data.worldMemory.elements.length > 1
+    ) {
+
+      data.worldMemory.elements.shift();
+
+    }
+
+  }
+
+  // 精簡對話歷史，保留最近內容。
+
+  const historyKeys = [
+    "history",
+    "conversationHistory",
+    "recentConversation",
+    "recentMessages"
+  ];
+
+  historyKeys.forEach(function(key) {
+
+    if (!Array.isArray(data[key])) return;
+
+    while (
+      length() > MAX_LENGTH &&
+      data[key].length > 1
+    ) {
+
+      data[key].shift();
+
+    }
+
+  });
+
+  // 優先保留完整技能參數。
+  // 不從中間截斷 effects。
+
+  if (
+    role &&
+    Array.isArray(role.skillMemory)
+  ) {
+
+    while (
+      length() > MAX_LENGTH &&
+      role.skillMemory.length > 1
+    ) {
+
+      role.skillMemory.pop();
+
+    }
+
+  }
+
+  if (length() > MAX_LENGTH) {
+
+    throw new Error(
+      "世界記憶資料過長，無法安全傳送完整技能資訊"
+    );
+
+  }
+
+  return data;
+
+}
+
+
 async function understand(
 
   text,
@@ -3650,11 +3780,15 @@ async function understand(
 
   }
 
+  
+  const preparedContext =
+    prepareUnderstandContext(context);
+
   const contextJSON = JSON.stringify(
-
-    context || {}
-
+    preparedContext
   );
+
+
 
   if (contextJSON.length > 6000) {
 
