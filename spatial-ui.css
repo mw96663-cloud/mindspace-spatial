@@ -733,3 +733,111 @@ body.ms-ui-ready #exit {
   }
 
 }
+/*************************************************
+ * Mindspace Spatial UI V1.3.0
+ * STEP 01-D｜最終介面細節
+ *************************************************/
+
+/* 陪玩姊姊頭像關閉狀態 */
+
+#ms-companion .ms-avatar {
+
+  border-color: #d5d5d5;
+
+  transition:
+    border-color .2s ease,
+    box-shadow .2s ease;
+
+}
+
+
+/* 陪玩姊姊啟動狀態 */
+
+#ms-companion.is-active .ms-avatar {
+
+  border-color: #75b38a;
+
+  box-shadow: 0 0 0 3px #dceee0;
+
+}
+
+
+/* 操作按鈕鍵盤焦點 */
+
+#ms-toolbar button:focus-visible {
+
+  outline: 2px solid #8eb49b;
+
+  outline-offset: 3px;
+
+}
+
+
+/* 避免對話泡泡被容器壓縮 */
+
+.ms-message {
+
+  flex-shrink: 0;
+
+}
+
+
+/* 對話紀錄獨立滑動 */
+
+#ms-conversation-history {
+
+  box-sizing: border-box;
+
+  flex-shrink: 0;
+
+  touch-action: pan-y;
+
+  -webkit-overflow-scrolling: touch;
+
+}
+
+
+/* 收納欄獨立滑動 */
+
+.ms-drawer-body {
+
+  touch-action: pan-y;
+
+  -webkit-overflow-scrolling: touch;
+
+}
+
+
+/* 橫向平板及低高度螢幕 */
+
+@media (max-height: 450px) {
+
+  #ms-toolbar {
+
+    gap: 4px;
+
+    padding: 6px 4px;
+
+    max-height: calc(100% - 16px);
+
+    overflow-y: auto;
+
+  }
+
+  #ms-toolbar button {
+
+    min-height: 48px;
+
+    flex-shrink: 0;
+
+  }
+
+  .ms-avatar {
+
+    width: 32px;
+
+    height: 32px;
+
+  }
+
+}
