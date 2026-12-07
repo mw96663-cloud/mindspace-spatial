@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_ACTIVE: 24,
 
@@ -675,7 +675,26 @@ anchors: clone(anchors),
       provenance: clone(provenance)
 
     };
+// 再次發動或修改既有技能時，
+// 停止同角色的舊效果，避免重複疊加。
 
+if (
+
+  skill.operation === "PLAY" ||
+
+  skill.operation === "MODIFY"
+
+) {
+
+  stop(
+
+    characterId,
+
+    item.name
+
+  );
+
+}
     active.set(id, item);
 
     acceptedRequests.add(requestId);
@@ -700,19 +719,56 @@ anchors: clone(anchors),
 
     lastError = "";
 
-    emit("mindspace:skill-started", {
+   emit("mindspace:skill-started", {
 
-      id: item.id,
+  id: item.id,
 
-      characterId: item.characterId,
+  characterId: item.characterId,
 
-      name: item.name,
+  characterRevision:
+    item.characterRevision,
 
-      description: item.description,
+  name: item.name,
 
-      provenance: clone(item.provenance)
+  description: item.description,
 
-    });
+  anchors: clone(item.anchors),
+
+  skill: {
+
+    operation:
+      skill.operation || "CREATE",
+
+    targetSkill:
+      skill.targetSkill || "",
+
+    name: item.name,
+
+    description: item.description,
+
+    repeat: item.repeat,
+
+    effects: item.effects.map(
+
+      function(effect) {
+
+        const saved = clone(effect);
+
+        delete saved.anchor;
+
+        delete saved.delay;
+
+        return saved;
+
+      }
+
+    )
+
+  },
+
+  provenance: clone(item.provenance)
+
+});
 
     console.info(
 
@@ -2276,125 +2332,150 @@ anchors: clone(anchors),
    * 19｜所有技能繪製
    ***********************************************/
 
-  function draw(
+ function draw(
 
-    ctx,
+  ctx,
 
-    W,
+  W,
 
-    H,
+  H,
 
-    now = performance.now()
+  now = performance.now()
 
-  ) {
+) {
 
-    if (!ctx || W <= 0 || H <= 0) {
+  // V1.2.0｜清除舊版角色的技能
 
-      return;
+  for (const [id, item] of active) {
 
-    }
+    const current = getCharacter(
+      item.characterId
+    );
 
-    for (const item of active.values()) {
+    if (
 
-      const elapsed =
+      !current ||
 
-        now - item.startedAt;
+      current.revision !==
+        item.characterRevision
 
-      if (
+    ) {
 
-        (!item.repeat &&
-
-          elapsed >= item.duration * 1000) ||
-
-        (item.repeat &&
-
-          elapsed >= CONFIG.MAX_REPEAT_TIME)
-
-      ) {
-
-        finish(item.id, "COMPLETED");
-
-        continue;
-
-      }
-
-      const character = getCharacter(
-
-        item.characterId
-
-      );
-
-      if (!character) {
-
-        finish(item.id, "CHARACTER_MISSING");
-
-        continue;
-
-      }
-
-      if (!character.visible) continue;
-
-      const bounds = getBounds(
-
-        item.characterId, W, H
-
-      );
-
-      if (!bounds) continue;
-
-      try {
-
-        item.effects.forEach(
-
-          function(effect, index) {
-
-            drawEffect(
-
-              ctx,
-
-              item,
-
-              effect,
-
-              character,
-
-              bounds,
-
-              W,
-
-              H,
-
-              now,
-
-              index
-
-            );
-
-          }
-
-        );
-
-      } catch (error) {
-
-        failedCount++;
-
-        lastError = error.message;
-
-        finish(item.id, "FAILED");
-
-        console.error(
-
-          "[Mindspace Skill]",
-
-          error
-
-        );
-
-      }
+      active.delete(id);
 
     }
 
   }
+
+  // 以下保留原本的技能繪製功能
+
+  if (!ctx || W <= 0 || H <= 0) {
+
+    return;
+
+  }
+
+  for (const item of active.values()) {
+
+    const elapsed =
+
+      now - item.startedAt;
+
+    if (
+
+      (!item.repeat &&
+
+        elapsed >= item.duration * 1000) ||
+
+      (item.repeat &&
+
+        elapsed >= CONFIG.MAX_REPEAT_TIME)
+
+    ) {
+
+      finish(item.id, "COMPLETED");
+
+      continue;
+
+    }
+
+    const character = getCharacter(
+
+      item.characterId
+
+    );
+
+    if (!character) {
+
+      finish(item.id, "CHARACTER_MISSING");
+
+      continue;
+
+    }
+
+    if (!character.visible) continue;
+
+    const bounds = getBounds(
+
+      item.characterId, W, H
+
+    );
+
+    if (!bounds) continue;
+
+    try {
+
+      item.effects.forEach(
+
+        function(effect, index) {
+
+          drawEffect(
+
+            ctx,
+
+            item,
+
+            effect,
+
+            character,
+
+            bounds,
+
+            W,
+
+            H,
+
+            now,
+
+            index
+
+          );
+
+        }
+
+      );
+
+    } catch (error) {
+
+      failedCount++;
+
+      lastError = error.message;
+
+      finish(item.id, "FAILED");
+
+      console.error(
+
+        "[Mindspace Skill]",
+
+        error
+
+      );
+
+    }
+
+  }
+
+}
 
   /***********************************************
    * 20｜接收真實 AI 陪玩姊姊指令
