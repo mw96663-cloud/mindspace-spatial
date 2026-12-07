@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "2.2.0",
+    VERSION: "2.3.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2066,6 +2066,34 @@ function stopWorldAnimation() {
      *******************************************/
 
     if (window.MindspaceSpatialCharacter) {
+
+/***********************************************
+ * STEP 03-B3
+ * 自主生命活動更新
+ *
+ * 必須在實體追蹤控制之後，
+ * 角色圖片繪製之前執行。
+ ***********************************************/
+
+if (
+
+  window.MindspaceSpatialLife &&
+
+  typeof window.MindspaceSpatialLife.update === "function"
+
+) {
+
+  window.MindspaceSpatialLife.update(
+
+    W,
+
+    H,
+
+    now
+
+  );
+
+}
 
       window.MindspaceSpatialCharacter.draw(
 
