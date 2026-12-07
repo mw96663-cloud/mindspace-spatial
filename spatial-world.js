@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "2.0.0",
+    VERSION: "2.1.0",
 
     PARTICLE_INTERVAL: 45,
 
@@ -2081,7 +2081,27 @@ function stopWorldAnimation() {
 
     }
 
+/***********************************************
+ * V2.1.0｜真實 AI 角色誕生特效
+ ***********************************************/
 
+if (window.MindspaceSpatialBirth) {
+
+  window.MindspaceSpatialBirth.draw(
+
+    ctx,
+
+    W,
+
+    H,
+
+    now,
+
+    activeTracks
+
+  );
+
+}
     /*******************************************
      * 08｜降低診斷資訊更新頻率
      *******************************************/
