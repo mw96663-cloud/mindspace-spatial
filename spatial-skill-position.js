@@ -32,7 +32,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_PARTS: 4,
 
@@ -550,7 +550,86 @@
   /***********************************************
    * 09｜建立定位工作
    ***********************************************/
+/***********************************************
+ * V1.1.0｜讀取既有角色部位記憶
+ ***********************************************/
 
+function resolveExistingAnchors(
+
+  detail,
+
+  references
+
+) {
+
+  const bodyMemory =
+    window.MindspaceSpatialBodyMemory;
+
+  if (!bodyMemory) {
+
+    throw new Error(
+
+      "角色部位記憶模組尚未載入"
+
+    );
+
+  }
+
+  const requiredParts = Array.isArray(
+
+    detail.requiredParts
+
+  )
+
+    ? detail.requiredParts
+
+    : references.map(item => item.part);
+
+  const result = bodyMemory.resolveParts(
+
+    detail.characterId,
+
+    detail.characterRevision,
+
+    requiredParts
+
+  );
+
+  const incomingParts = new Set(
+
+    references.map(item => item.part)
+
+  );
+
+  for (const part of result.missing) {
+
+    if (!incomingParts.has(part)) {
+
+      throw new Error(
+
+        "缺少技能部位定位：" + part
+
+      );
+
+    }
+
+  }
+
+  return result.known.filter(
+
+    function(anchor) {
+
+      return !incomingParts.has(
+
+        anchor.part
+
+      );
+
+    }
+
+  );
+
+}
   function createJob(detail) {
 
     if (
@@ -674,10 +753,15 @@
 
       provenance: clone(detail.provenance),
 
-      references: references,
+     references: references,
 
-      anchors: [],
+anchors: resolveExistingAnchors(
 
+  detail,
+
+  references
+
+),
       generation: generation,
 
       cancelled: false,
@@ -1395,11 +1479,29 @@
 
           cancelled: job.cancelled,
 
-          completedParts:
-            job.anchors.length,
+         completedParts:
 
-          totalParts:
-            job.references.length
+  job.references.filter(
+
+    function(reference) {
+
+      return job.anchors.some(
+
+        function(anchor) {
+
+          return anchor.part === reference.part;
+
+        }
+
+      );
+
+    }
+
+  ).length,
+
+totalParts:
+
+  job.references.length
 
         };
 
