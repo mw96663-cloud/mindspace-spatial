@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_CHARACTERS: 30,
 
@@ -1281,37 +1281,43 @@
    * 14｜接收 AI 生成完成事件
    ***********************************************/
 
-  async function receiveCharacter(data) {
+ async function receiveCharacter(data) {
 
-    try {
+  try {
 
-      return await addCharacter(data);
+    return await addCharacter(data);
 
-    } catch (error) {
+  } catch (error) {
 
-      failedCount++;
+    failedCount++;
 
-      lastError = error.message;
+    lastError = error.message;
 
-      setStage("FAILED", {
+    setStage("FAILED", {
 
-        message: error.message
+      characterId: data && data.id,
 
-      });
+      scanId: data && data.scanId,
 
-      console.error(
+      revision: data && data.revision,
 
-        "[Mindspace Character]",
+      message: error.message
 
-        error.message
+    });
 
-      );
+    console.error(
 
-      return null;
+      "[Mindspace Character]",
 
-    }
+      error.message
+
+    );
+
+    return null;
 
   }
+
+}
 
   window.addEventListener(
 
