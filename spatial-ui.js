@@ -14,7 +14,7 @@
 
   "use strict";
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.2.0";
 
   const $ = id => document.getElementById(id);
 
@@ -22,7 +22,10 @@
   let drawerOpen = false;
   let previewFrame = null;
   let syncTimer = null;
+  // 完整對話紀錄
+const conversationHistory = [];
 
+let conversationEventsBound = false;
   const ICONS = {
 
     camera: `
@@ -244,6 +247,29 @@
 
           <div id="ms-voice-container"></div>
 
+<div class="ms-conversation-header">
+
+  <span>對話紀錄</span>
+
+  <span id="ms-conversation-count">
+    0 則
+  </span>
+
+</div>
+
+<div id="ms-conversation-history"
+     role="log"
+     aria-live="polite"
+     aria-label="陪玩對話紀錄">
+
+  <div id="ms-conversation-empty">
+
+    啟動陪玩姊姊，一起開始想像吧！
+
+  </div>
+
+</div>
+
         </section>
 
         <section class="ms-section">
@@ -410,15 +436,17 @@
 
     $("ms-drawer").inert = !drawerOpen;
 
-    if (drawerOpen) {
+   if (drawerOpen) {
 
-      startPreview();
+  startPreview();
 
-    } else {
+  scrollConversationToBottom();
 
-      stopPreview();
+} else {
 
-    }
+  stopPreview();
+
+}
 
   }
 
@@ -1237,7 +1265,380 @@ function drawTrackingOverlay(
 
   }
 
+  /***********************************************
+ * 09.1｜Mindspace 完整對話紀錄
+ *
+ * 01 接收兒童真實語音
+ * 02 接收陪玩姊姊真實回覆
+ * 03 保留對話順序
+ * 04 顯示對話時間
+ * 05 自動捲動至最新訊息
+ * 06 收納欄關閉後持續記錄
+ * 07 不增加 OpenAI API 呼叫
+ ***********************************************/
 
+function formatConversationTime(timestamp) {
+
+  return new Date(timestamp).toLocaleTimeString(
+    "zh-TW",
+    {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }
+  );
+
+}
+
+
+function appendConversation(
+  role,
+  value,
+  source
+) {
+
+  const message = String(
+    value || ""
+  ).trim();
+
+  if (!message) return false;
+
+  if (
+    role !== "child" &&
+    role !== "companion"
+  ) {
+
+    return false;
+
+  }
+
+  const entry = {
+
+    id: conversationHistory.length + 1,
+
+    role: role,
+
+    text: message,
+
+    source: source || "",
+
+    timestamp: Date.now()
+
+  };
+
+  conversationHistory.push(entry);
+
+  renderConversationEntry(entry);
+
+  updateConversationCount();
+
+  return true;
+
+}
+
+
+/***********************************************
+ * 繪製單則對話
+ ***********************************************/
+
+function renderConversationEntry(entry) {
+
+  const container =
+    $("ms-conversation-history");
+
+  if (!container) return;
+
+  const empty =
+    $("ms-conversation-empty");
+
+  if (empty) {
+
+    empty.hidden = true;
+
+  }
+
+  const isCompanion =
+
+    entry.role === "companion";
+
+  const row =
+    document.createElement("div");
+
+  row.className =
+
+    "ms-message " +
+
+    (
+      isCompanion
+
+        ? "ms-message-companion"
+
+        : "ms-message-child"
+    );
+
+
+  /*********************************************
+   * 陪玩姊姊頭像
+   *********************************************/
+
+  if (isCompanion) {
+
+    const avatar =
+      document.createElement("img");
+
+    avatar.className =
+      "ms-message-avatar";
+
+    avatar.alt = "陪玩姊姊";
+
+    const originalAvatar =
+      $("ms-companion-avatar");
+
+    if (originalAvatar) {
+
+      avatar.src = originalAvatar.src;
+
+    }
+
+    avatar.onerror = function () {
+
+      avatar.onerror = null;
+
+      avatar.src =
+
+        "data:image/svg+xml;charset=utf-8," +
+
+        encodeURIComponent(ICONS.avatar);
+
+    };
+
+    row.appendChild(avatar);
+
+  }
+
+
+  /*********************************************
+   * 訊息內容區
+   *********************************************/
+
+  const content =
+    document.createElement("div");
+
+  content.className =
+    "ms-message-content";
+
+  const meta =
+    document.createElement("div");
+
+  meta.className =
+    "ms-message-meta";
+
+  const name =
+    document.createElement("span");
+
+  name.textContent =
+
+    isCompanion
+
+      ? "陪玩姊姊"
+
+      : "小小創作者";
+
+  const time =
+    document.createElement("time");
+
+  time.dateTime =
+    new Date(entry.timestamp).toISOString();
+
+  time.textContent =
+    formatConversationTime(
+      entry.timestamp
+    );
+
+  meta.appendChild(name);
+
+  meta.appendChild(time);
+
+
+  /*********************************************
+   * 對話泡泡
+   *********************************************/
+
+  const bubble =
+    document.createElement("div");
+
+  bubble.className =
+    "ms-message-bubble";
+
+  // 使用 textContent，
+  // 避免語音文字被當成 HTML 執行。
+
+  bubble.textContent =
+    entry.text;
+
+  content.appendChild(meta);
+
+  content.appendChild(bubble);
+
+  row.appendChild(content);
+
+  container.appendChild(row);
+
+  scrollConversationToBottom();
+
+}
+
+
+/***********************************************
+ * 更新對話數量
+ ***********************************************/
+
+function updateConversationCount() {
+
+  const counter =
+    $("ms-conversation-count");
+
+  if (!counter) return;
+
+  counter.textContent =
+
+    conversationHistory.length +
+
+    " 則";
+
+}
+
+
+/***********************************************
+ * 捲動至最新對話
+ ***********************************************/
+
+function scrollConversationToBottom() {
+
+  const container =
+    $("ms-conversation-history");
+
+  if (!container || !drawerOpen) return;
+
+  requestAnimationFrame(function () {
+
+    container.scrollTop =
+      container.scrollHeight;
+
+  });
+
+}
+
+
+/***********************************************
+ * 綁定真實語音事件
+ ***********************************************/
+
+function bindConversationEvents() {
+
+  if (conversationEventsBound) return;
+
+  conversationEventsBound = true;
+
+
+  // 兒童語音辨識成功
+
+  window.addEventListener(
+
+    "mindspace:voice-transcript",
+
+    function (event) {
+
+      const detail =
+        event.detail || {};
+
+      appendConversation(
+
+        "child",
+
+        detail.text,
+
+        detail.source || "microphone"
+
+      );
+
+    }
+
+  );
+
+
+  // AI 陪玩姊姊回覆
+
+  window.addEventListener(
+
+    "mindspace:companion-reply",
+
+    function (event) {
+
+      const detail =
+        event.detail || {};
+
+      const voice =
+        window.MindspaceSpatialVoice;
+
+      if (
+
+        !voice ||
+
+        !voice.getStatus().enabled
+
+      ) {
+
+        return;
+
+      }
+
+      appendConversation(
+
+        "companion",
+
+        detail.text,
+
+        "companion"
+
+      );
+
+    }
+
+  );
+
+}
+
+
+/***********************************************
+ * 取得對話紀錄
+ ***********************************************/
+
+function getConversationHistory() {
+
+  return conversationHistory.map(
+
+    function (entry) {
+
+      return {
+
+        id: entry.id,
+
+        role: entry.role,
+
+        text: entry.text,
+
+        source: entry.source,
+
+        timestamp: entry.timestamp
+
+      };
+
+    }
+
+  );
+
+}
   /***********************************************
    * 10｜事件
    ***********************************************/
@@ -1344,9 +1745,11 @@ function drawTrackingOverlay(
 
     createUI();
 
-    organizeExistingUI();
+organizeExistingUI();
 
-    bindEvents();
+bindEvents();
+
+bindConversationEvents();
 
     document.body.classList.add(
       "ms-ui-ready"
@@ -1370,9 +1773,12 @@ function drawTrackingOverlay(
    * 12｜公開介面
    ***********************************************/
 
-  window.MindspaceSpatialUI = {
+ window.MindspaceSpatialUI = {
 
-    version: VERSION,
+  version: VERSION,
+
+  getConversationHistory:
+    getConversationHistory,
 
     openDrawer: function () {
 
