@@ -21,7 +21,7 @@
  
 const CONFIG = {
 
-  VERSION: "1.5.2",
+  VERSION: "1.6.0",
 
   OBSERVE_INTERVAL: 250,
   STABLE_DURATION: 2000,
@@ -1739,7 +1739,23 @@ function canGuide() {
 
     const companion = getCompanion();
     const status = companion.getStatus();
+    /***********************************************
+ * 已鎖定角色時，不自動切換新作品。
+ ***********************************************/
 
+if (
+
+  typeof companion.isConversationLocked ===
+
+    "function" &&
+
+  companion.isConversationLocked()
+
+) {
+
+  return false;
+
+}
     const now = Date.now();
 
     const active = records.get(state.activeId);
@@ -1939,7 +1955,23 @@ async function guideSilence() {
   const companion = getCompanion();
 
   const status = companion.getStatus();
+/***********************************************
+ * 以 Companion 的鎖定角色為準。
+ ***********************************************/
 
+if (
+
+  status.activeRoleId !== null &&
+
+  status.activeRoleId !== undefined
+
+) {
+
+  state.activeId =
+
+    String(status.activeRoleId);
+
+}
   const now = Date.now();
 
   const active = records.get(state.activeId);
@@ -2219,7 +2251,19 @@ const vision = getVisionContext();
   function restoreVisibleRole() {
 
     const companion = getCompanion();
+if (
 
+  typeof companion.isConversationLocked ===
+
+    "function" &&
+
+  companion.isConversationLocked()
+
+) {
+
+  return;
+
+}
     const active = records.get(state.activeId);
 
     if (active && active.visible) {
