@@ -1960,7 +1960,84 @@ rememberImaginationQuotaError(
  * 06 驗證回傳位置及來源
  * 07 不使用假定位
  *************************************************/
+/*************************************************
+ * 技能定位｜等待 Vision 通道
+ *************************************************/
 
+async function waitSkillVisionChannel(
+
+  timeout = 100000
+
+) {
+
+  const startedAt = performance.now();
+
+  const generation = authGeneration;
+
+  while (imaginationBusy.vision) {
+
+    if (
+
+      !isAuthorized() ||
+
+      generation !== authGeneration
+
+    ) {
+
+      throw new Error(
+        "技能定位等待已取消"
+      );
+
+    }
+
+    if (document.hidden) {
+
+      throw new Error(
+        "技能定位頁面已離開"
+      );
+
+    }
+
+    if (
+
+      performance.now() - startedAt >
+        timeout
+
+    ) {
+
+      throw new Error(
+        "技能定位等待 Vision 通道逾時"
+      );
+
+    }
+
+    await new Promise(function(resolve) {
+
+      setTimeout(resolve, 100);
+
+    });
+
+  }
+
+  if (
+
+    !isAuthorized() ||
+
+    generation !== authGeneration ||
+
+    document.hidden
+
+  ) {
+
+    throw new Error(
+      "技能定位請求已取消"
+    );
+
+  }
+
+  return true;
+
+}
 async function analyzeSkillPosition(
 
   physicalImage,
@@ -2574,7 +2651,38 @@ async function analyzeAttachment(
    *
    * 沿用原有授權、Bridge 與 Vision 通道。
    ***********************************************/
+await waitSkillVisionChannel();
 
+const currentRenderer =
+  window.MindspaceSpatialCharacter;
+
+const currentCharacter =
+
+  currentRenderer &&
+
+  typeof currentRenderer.getCharacter ===
+    "function"
+
+    ? currentRenderer.getCharacter(
+        snapshot.characterId
+      )
+
+    : null;
+
+if (
+
+  !currentCharacter ||
+
+  currentCharacter.revision !==
+    snapshot.characterRevision
+
+) {
+
+  throw new Error(
+    "等待期間角色造型已改變"
+  );
+
+}
   const result = await requestImagination(
 
     "analyzeAttachment",
