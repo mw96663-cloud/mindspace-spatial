@@ -3746,6 +3746,186 @@ function prepareUnderstandContext(context) {
 }
 
 
+/*************************************************
+ * STEP 03-B1｜驗證 AI 角色生命特質
+ *************************************************/
+
+function validateLifeProfile(profile) {
+
+  if (
+    !profile ||
+    typeof profile !== "object"
+  ) {
+    return false;
+  }
+
+  function validNumber(value, min, max) {
+
+    return (
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= min &&
+      value <= max
+    );
+
+  }
+
+  return Boolean(
+
+    typeof profile.personality === "string" &&
+
+    profile.personality.trim() &&
+
+    profile.personality.length <= 100 &&
+
+    [
+
+      "STATIONARY",
+      "WALK",
+      "HOP",
+      "FLOAT",
+      "FLY",
+      "SWIM",
+      "ROLL"
+
+    ].includes(profile.movementType) &&
+
+    [
+
+      "NONE",
+      "BREATH",
+      "SWAY",
+      "BOB",
+      "PULSE"
+
+    ].includes(profile.idleMotion) &&
+
+    validNumber(profile.movementSpeed, 0, 1) &&
+
+    validNumber(profile.energy, 0, 1) &&
+
+    validNumber(profile.autonomy, 0, 1) &&
+
+    validNumber(profile.restInterval, 3, 30)
+
+  );
+
+}
+
+
+/*************************************************
+ * 真實 OpenAI 生命特質分析
+ *************************************************/
+
+async function analyzeLifeProfile(description) {
+
+  if (!isAuthorized()) {
+
+    throw new Error("請重新登入管理員");
+
+  }
+
+  const text = String(
+    description || ""
+  ).trim().slice(-1500);
+
+  if (!text) {
+
+    throw new Error("缺少角色創作描述");
+
+  }
+
+  const result = await requestImagination(
+
+    "understand",
+
+    {
+
+      text: text,
+
+      context: {
+
+        purpose: "CHARACTER_LIFE_PROFILE"
+
+      }
+
+    },
+
+    "text"
+
+  );
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.verified !== true ||
+
+    result.type !== "LIFE_PROFILE" ||
+
+    !result.responseId ||
+
+    !result.requestId ||
+
+    !validateLifeProfile(result.lifeProfile)
+
+  ) {
+
+    throw new Error(
+
+      "沒有取得有效的 OpenAI 生命特質"
+
+    );
+
+  }
+
+  const output = {
+
+    ...result.lifeProfile,
+
+    provenance: {
+
+      provider: "OpenAI",
+
+      verified: true,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      model: result.model,
+
+      analyzedAt: Date.now()
+
+    }
+
+  };
+
+  emit(
+
+    "mindspace:life-profile-analyzed",
+
+    output
+
+  );
+
+  console.info(
+
+    "[Mindspace Life Profile] 真實 AI 分析完成",
+
+    output
+
+  );
+
+  return output;
+
+}
+
+
 async function understand(
 
   text,
@@ -4646,7 +4826,9 @@ window.MindspaceSpatialAI = {
 openaiCheck: openaiCheck,
 
 understand: understand,
+analyzeLifeProfile: analyzeLifeProfile,
 
+validateLifeProfile: validateLifeProfile,
 generateImage: generateImage,
 editCharacterImage: editCharacterImage,
 analyzeAttachment: analyzeAttachment,
