@@ -573,7 +573,9 @@ action === "observeVision" ||
 
 action === "analyzeAttachment" ||
 
-action === "analyzeEnvironment"
+action === "analyzeEnvironment" ||
+
+action === "analyzeSkillPosition"
     )
 
     ? CONFIG.OPENAI_VISION_TIMEOUT
@@ -1946,7 +1948,535 @@ rememberImaginationQuotaError(
  * 05 OpenAI 來源驗證
  * 06 作品身分驗證
  *************************************************/
+/*************************************************
+ * STEP 03-A3-3-2
+ * 真實 OpenAI 技能位置分析
+ *
+ * 01 驗證管理員授權
+ * 02 驗證兩張比對圖片
+ * 03 驗證兒童指定位置
+ * 04 保留角色身分及圖片版本
+ * 05 呼叫真實 OpenAI Vision
+ * 06 驗證回傳位置及來源
+ * 07 不使用假定位
+ *************************************************/
 
+async function analyzeSkillPosition(
+
+  physicalImage,
+
+  characterImage,
+
+  context = {}
+
+) {
+
+  /***********************************************
+   * 01｜管理員授權
+   ***********************************************/
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+
+      "請重新登入管理員"
+
+    );
+
+  }
+
+  /***********************************************
+   * 02｜驗證比對圖片
+   ***********************************************/
+
+  function validImage(image) {
+
+    return (
+
+      typeof image === "string" &&
+
+      image.length <= 8000000 &&
+
+      /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(
+        image
+      )
+
+    );
+
+  }
+
+  if (
+
+    !validImage(physicalImage) ||
+
+    !validImage(characterImage)
+
+  ) {
+
+    throw new Error(
+
+      "缺少有效的實體積木或數位角色圖片"
+
+    );
+
+  }
+
+  /***********************************************
+   * 03｜驗證角色資料
+   ***********************************************/
+
+  if (
+
+    !context ||
+
+    typeof context !== "object" ||
+
+    Array.isArray(context) ||
+
+    typeof context.characterId !== "string" ||
+
+    !context.characterId.trim() ||
+
+    context.characterId.length > 100 ||
+
+    !Number.isInteger(
+
+      context.characterRevision
+
+    ) ||
+
+    context.characterRevision < 1 ||
+
+    !Array.isArray(context.positions) ||
+
+    context.positions.length < 1 ||
+
+    context.positions.length > 4
+
+  ) {
+
+    throw new Error(
+
+      "技能定位缺少角色身分或位置資料"
+
+    );
+
+  }
+
+  /***********************************************
+   * 04｜建立獨立請求快照
+   *
+   * 避免等待 AI 時原始資料被修改。
+   ***********************************************/
+
+  const snapshot = {
+
+    characterId:
+
+      context.characterId,
+
+    characterRevision:
+
+      context.characterRevision,
+
+    positions:
+
+      context.positions.map(
+
+        function(item) {
+
+          if (
+
+            !item ||
+
+            typeof item.part !== "string" ||
+
+            !item.part.trim() ||
+
+            item.part.length > 100 ||
+
+            !Number.isFinite(item.u) ||
+
+            !Number.isFinite(item.v) ||
+
+            item.u < 0 ||
+
+            item.u > 1 ||
+
+            item.v < 0 ||
+
+            item.v > 1
+
+          ) {
+
+            throw new Error(
+
+              "兒童指定的位置無效"
+
+            );
+
+          }
+
+          return {
+
+            part: item.part.trim(),
+
+            u: item.u,
+
+            v: item.v
+
+          };
+
+        }
+
+      )
+
+  };
+
+  /***********************************************
+   * 05｜呼叫真實 OpenAI Vision
+   ***********************************************/
+
+  const result = await requestImagination(
+
+    "analyzeSkillPosition",
+
+    {
+
+      physicalImage: physicalImage,
+
+      characterImage: characterImage,
+
+      context: snapshot
+
+    },
+
+    "vision"
+
+  );
+
+  /***********************************************
+   * 06｜驗證真實 OpenAI 來源
+   ***********************************************/
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.verified !== true ||
+
+    result.type !== "SKILL_POSITION" ||
+
+    typeof result.responseId !== "string" ||
+
+    !result.responseId.trim() ||
+
+    typeof result.requestId !== "string" ||
+
+    !result.requestId.trim()
+
+  ) {
+
+    throw new Error(
+
+      "無法驗證真實 OpenAI 技能定位結果"
+
+    );
+
+  }
+
+  /***********************************************
+   * 07｜驗證角色及圖片版本
+   ***********************************************/
+
+  if (
+
+    result.characterId !==
+
+      snapshot.characterId ||
+
+    result.characterRevision !==
+
+      snapshot.characterRevision
+
+  ) {
+
+    throw new Error(
+
+      "技能定位結果與原始角色版本不一致"
+
+    );
+
+  }
+
+  /***********************************************
+   * 08｜驗證回傳的位置數量
+   ***********************************************/
+
+  if (
+
+    !Array.isArray(result.positions) ||
+
+    result.positions.length !==
+
+      snapshot.positions.length
+
+  ) {
+
+    throw new Error(
+
+      "OpenAI 回傳的技能位置數量不一致"
+
+    );
+
+  }
+
+  /***********************************************
+   * 09｜逐一驗證每個技能部位
+   ***********************************************/
+
+  const mapped = snapshot.positions.map(
+
+    function(original, index) {
+
+      const matches = result.positions.filter(
+
+        function(item) {
+
+          return (
+
+            item &&
+
+            item.index === index
+
+          );
+
+        }
+
+      );
+
+      if (matches.length !== 1) {
+
+        throw new Error(
+
+          "技能位置索引不一致"
+
+        );
+
+      }
+
+      const item = matches[0];
+
+      if (
+
+        item.part !== original.part ||
+
+        item.coordinateSpace !==
+
+          "FULL_CHARACTER_PNG"
+
+      ) {
+
+        throw new Error(
+
+          "技能部位或座標系統不一致"
+
+        );
+
+      }
+
+      const found = (
+
+        item.found === true &&
+
+        Number.isFinite(item.u) &&
+
+        Number.isFinite(item.v) &&
+
+        item.u >= 0 &&
+
+        item.u <= 1 &&
+
+        item.v >= 0 &&
+
+        item.v <= 1 &&
+
+        Number.isFinite(item.confidence) &&
+
+        item.confidence >= 0.7 &&
+
+        item.confidence <= 1
+
+      );
+
+      return {
+
+        index: index,
+
+        part: original.part,
+
+        found: found,
+
+        u: found ? item.u : null,
+
+        v: found ? item.v : null,
+
+        confidence:
+
+          Number.isFinite(item.confidence) &&
+
+          item.confidence >= 0 &&
+
+          item.confidence <= 1
+
+            ? item.confidence
+
+            : 0,
+
+        coordinateSpace:
+
+          "FULL_CHARACTER_PNG",
+
+        physicalPosition: {
+
+          u: original.u,
+
+          v: original.v
+
+        },
+
+        reasoning: String(
+
+          item.reasoning || ""
+
+        ).slice(0, 500)
+
+      };
+
+    }
+
+  );
+
+  /***********************************************
+   * 10｜確認角色目前仍為相同版本
+   ***********************************************/
+
+  const renderer =
+
+    window.MindspaceSpatialCharacter;
+
+  const current = renderer &&
+
+    typeof renderer.getCharacter === "function"
+
+      ? renderer.getCharacter(
+
+          snapshot.characterId
+
+        )
+
+      : null;
+
+  if (
+
+    !current ||
+
+    current.revision !==
+
+      snapshot.characterRevision
+
+  ) {
+
+    throw new Error(
+
+      "角色已改變，不能採用舊的技能位置"
+
+    );
+
+  }
+
+  /***********************************************
+   * 11｜建立正式定位結果
+   ***********************************************/
+
+  const output = {
+
+    success: true,
+
+    provider: "OpenAI",
+
+    verified: true,
+
+    type: "SKILL_POSITION",
+
+    characterId:
+
+      snapshot.characterId,
+
+    characterRevision:
+
+      snapshot.characterRevision,
+
+    responseId:
+
+      result.responseId,
+
+    requestId:
+
+      result.requestId,
+
+    model:
+
+      result.model || "",
+
+    elapsedMs:
+
+      result.elapsedMs || 0,
+
+    allFound:
+
+      mapped.every(function(item) {
+
+        return item.found === true;
+
+      }),
+
+    positions: mapped,
+
+    completedAt: Date.now()
+
+  };
+
+  /***********************************************
+   * 12｜發布定位結果
+   *
+   * 此階段只回傳位置，
+   * 不直接發動技能。
+   ***********************************************/
+
+  emit(
+
+    "mindspace:skill-position-analyzed",
+
+    JSON.parse(JSON.stringify(output))
+
+  );
+
+  console.info(
+
+    "[Mindspace Skill Position]",
+
+    output
+
+  );
+
+  return output;
+
+}
 async function analyzeAttachment(
   image,
   context = {}
@@ -3878,6 +4408,8 @@ understand: understand,
 generateImage: generateImage,
 editCharacterImage: editCharacterImage,
 analyzeAttachment: analyzeAttachment,
+
+analyzeSkillPosition: analyzeSkillPosition,
 
 analyzeEnvironment: analyzeEnvironment,
 observeVision: observeVision,
