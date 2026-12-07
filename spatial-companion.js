@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.9.4",
+    VERSION: "1.10.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -154,7 +154,65 @@
  ***********************************************/
 
 let selectedDigitalCharacterId = null;
+/***********************************************
+ * STEP 02-E｜對話角色鎖定
+ ***********************************************/
 
+function isConversationLocked() {
+
+  const role = getActiveRole();
+
+  if (!role) return false;
+
+  if (
+
+    state.pending &&
+
+    state.pending.type === "ANCHOR"
+
+  ) {
+
+    return true;
+
+  }
+
+  if (
+
+    role.characterId &&
+
+    selectedDigitalCharacterId ===
+
+      role.characterId
+
+  ) {
+
+    return true;
+
+  }
+
+  const identity =
+
+    window.MindspaceSpatialIdentity;
+
+  const creation = identity
+
+    ? identity.getByRole(role.id)
+
+    : null;
+
+  return Boolean(
+
+    (creation && creation.locked) ||
+
+    (role.name &&
+
+     role.progress &&
+
+     role.progress.name)
+
+  );
+
+}
 function getDigitalCharacters() {
 
   const module =
@@ -262,25 +320,15 @@ function resolveNamedCharacter(text) {
 
   const value = compactText(text);
 
-  // 命名指令不是選取舊角色的指令。
+  if (!value) return false;
+
+  // 新作品命名指令不應選取舊角色。
 
   if (
 
-    /^(我想叫它|我想叫牠|它的名字叫|牠的名字叫|它叫做|牠叫做|它叫|牠叫|叫做|叫)/
+    /^(這個叫|這個是|這隻叫|我想叫它|我想叫牠|它的名字叫|牠的名字叫|它叫做|牠叫做|它叫|牠叫|叫做|叫)/
 
       .test(value)
-
-  ) {
-
-    return false;
-
-  }
-
-  if (
-
-    state.pending &&
-
-    state.pending.type === "NAME"
 
   ) {
 
@@ -294,23 +342,37 @@ function resolveNamedCharacter(text) {
 
   ).filter(function(role) {
 
+    if (
+
+      !role.name ||
+
+      !role.progress ||
+
+      !role.progress.name
+
+    ) {
+
+      return false;
+
+    }
+
+    const name = compactText(role.name);
+
     return Boolean(
 
-      role.name &&
-
-      role.characterId &&
-
-      getDigitalCharacterForRole(role) &&
-
-      value.includes(
-
-        compactText(role.name)
-
-      )
+      name && value.includes(name)
 
     );
 
   });
+
+  if (!matches.length) {
+
+    return false;
+
+  }
+
+  // 有多個相符角色時，不擅自猜測。
 
   if (matches.length > 1) {
 
@@ -318,20 +380,56 @@ function resolveNamedCharacter(text) {
 
   }
 
-  if (matches.length === 0) {
+  const role = matches[0];
+
+  // 正在回答命名問題時，
+  // 單獨說出名稱仍視為命名回答。
+
+  if (
+
+    state.pending &&
+
+    state.pending.type === "NAME" &&
+
+    value === compactText(role.name)
+
+  ) {
 
     return false;
 
   }
 
-  return selectDigitalCharacter(
+  // 已生成的數位角色。
 
-    matches[0].characterId
+  if (
 
-  );
+    role.characterId &&
+
+    getDigitalCharacterForRole(role)
+
+  ) {
+
+    return selectDigitalCharacter(
+
+      role.characterId
+
+    );
+
+  }
+
+  // 已命名但尚未完成 AI 圖片生成的作品。
+
+  if (!selectRole(role.id)) {
+
+    return false;
+
+  }
+
+  selectedDigitalCharacterId = null;
+
+  return true;
 
 }
-
 /***********************************************
  * 完整角色圖片生成接口
  ***********************************************/
@@ -507,6 +605,131 @@ window.addEventListener(
   }
 
 );
+/***********************************************
+ * STEP 02-E｜主動選擇新作品
+ ***********************************************/
+
+function resolveNewCreation(text) {
+
+  const value = compactText(text);
+
+  const requested =
+
+    /新作品|新的作品|新角色|新的角色|下一個作品|下一個角色|另一個作品|另一個角色|這個叫|這隻叫|這個是/
+
+      .test(value);
+
+  if (!requested) return false;
+
+  const tracker =
+
+    window.MindspaceSpatialTracker;
+
+  const identity =
+
+    window.MindspaceSpatialIdentity;
+
+  if (
+
+    !tracker ||
+
+    !tracker.getStatus().running
+
+  ) {
+
+    return "NO_NEW_CREATION";
+
+  }
+
+  const candidates = tracker.getTracks()
+
+    .filter(function(track) {
+
+      if (
+
+        !track.visible ||
+
+        track.state !== "detected" ||
+
+        track.confidence < 0.45 ||
+
+        track.alpha < 0.75
+
+      ) {
+
+        return false;
+
+      }
+
+      const id = String(track.id);
+
+      const role = state.roles.get(id);
+
+      const creation = identity
+
+        ? identity.getByRole(id)
+
+        : null;
+
+      return Boolean(
+
+        id !== state.activeRoleId &&
+
+        !(creation && creation.locked) &&
+
+        !(role && role.characterId) &&
+
+        !(role && role.progress &&
+
+          role.progress.name)
+
+      );
+
+    });
+
+  if (!candidates.length) {
+
+    return "NO_NEW_CREATION";
+
+  }
+
+  if (candidates.length > 1) {
+
+    return "AMBIGUOUS";
+
+  }
+
+  const track = candidates[0];
+
+  const id = String(track.id);
+
+  registerRole(id, {
+
+    kind: "UNKNOWN"
+
+  });
+
+  if (!selectRole(id)) {
+
+    return false;
+
+  }
+
+  selectedDigitalCharacterId = null;
+
+  state.pending = {
+
+    type: "DESCRIPTION",
+
+    roleId: id,
+
+    createdAt: Date.now()
+
+  };
+
+  return true;
+
+}
 function resolveCurrentRole() {
 
   if (
@@ -519,7 +742,21 @@ function resolveCurrentRole() {
   }
 
   const active = getActiveRole();
+  /***********************************************
+ * 已鎖定的對話角色優先
+ ***********************************************/
 
+if (
+
+  active &&
+
+  isConversationLocked()
+
+) {
+
+  return active;
+
+}
   /***********************************************
    * 保留兒童主動選擇的數位角色
    ***********************************************/
@@ -862,7 +1099,19 @@ function resolveCurrentRole() {
     const existed = state.roles.has(id);
 
     const role = registerRole(id, information);
+    // 可以記住新作品，但不能擅自切換對話對象。
 
+if (
+
+  isConversationLocked() &&
+
+  state.activeRoleId !== id
+
+) {
+
+  return role;
+
+}
     if (
       !state.enabled ||
       state.busy ||
@@ -2850,6 +3099,10 @@ return reply(
  * 優先理解兒童明確指定的數位角色
  ***********************************************/
 
+/***********************************************
+ * STEP 02-E｜語音操作對象選擇
+ ***********************************************/
+
 const namedCharacterSelected =
 
   resolveNamedCharacter(text);
@@ -2864,7 +3117,7 @@ if (
 
   return reply(
 
-    "你想先修改哪一個角色呢？可以點一下它，再告訴我你的想法喔！",
+    "你想先操作哪一個角色呢？可以告訴我它的名字喔！",
 
     "local"
 
@@ -2872,7 +3125,59 @@ if (
 
 }
 
+let newCreationSelected = false;
+
 if (!namedCharacterSelected) {
+
+  newCreationSelected =
+
+    resolveNewCreation(text);
+
+}
+
+if (
+
+  newCreationSelected === "AMBIGUOUS"
+
+) {
+
+  addHistory("child", text, "speech");
+
+  return reply(
+
+    "我看到好幾個新的作品，我們可以先留一個在鏡頭前，讓我認識它喔！",
+
+    "local"
+
+  );
+
+}
+
+if (
+
+  newCreationSelected === "NO_NEW_CREATION"
+
+) {
+
+  addHistory("child", text, "speech");
+
+  return reply(
+
+    "我還沒有確認新的作品，可以把新的積木放在鏡頭前讓我看看嗎？",
+
+    "local"
+
+  );
+
+}
+
+if (
+
+  !namedCharacterSelected &&
+
+  !newCreationSelected
+
+) {
 
   resolveCurrentRole();
 
@@ -3504,6 +3809,16 @@ if (
       guiding: state.guiding,
       quietMode: state.quietMode,
       activeRoleId: state.activeRoleId,
+      conversationLocked: isConversationLocked(),
+
+activeRoleName: getActiveRole()
+
+  ? getActiveRole().name
+
+  : null,
+
+selectedDigitalCharacterId:
+  selectedDigitalCharacterId,
       pending: state.pending
         ? clone(state.pending)
         : null,
@@ -3555,7 +3870,15 @@ window.addEventListener("pagehide", stop);
 
 function clearActiveRole() {
 
-  if (state.busy || state.guiding) {
+  if (
+
+    state.busy ||
+
+    state.guiding ||
+
+    isConversationLocked()
+
+  ) {
 
     return false;
 
@@ -3565,10 +3888,11 @@ function clearActiveRole() {
 
   state.activeRoleId = null;
 
+  selectedDigitalCharacterId = null;
+
   return true;
 
 }
-
 /***********************************************
  * 公開接口
  ***********************************************/
@@ -3593,6 +3917,7 @@ window.MindspaceSpatialCompanion = {
   generateForCommand: generateForCommand,
 
   getStatus: getStatus,
+  isConversationLocked: isConversationLocked,
   getRoles: getRoles,
   getHistory: getHistory,
 
