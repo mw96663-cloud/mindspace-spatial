@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.4.0",
+    VERSION: "1.5.0",
 
     MAX_CHARACTERS: 30,
 
@@ -852,6 +852,105 @@ roleId: String(data.roleId),
    * 07｜繪製單一角色
    ***********************************************/
 
+/*************************************************
+ * STEP 03-B3
+ * 統一角色生命動態與技能動態
+ *************************************************/
+
+function getVisualTransform(
+
+  id,
+
+  W,
+
+  H,
+
+  now = performance.now()
+
+) {
+
+  const item = characters.get(String(id));
+
+  const identity = {
+
+    dx: 0,
+
+    dy: 0,
+
+    rotation: 0,
+
+    scale: 1,
+
+    opacity: 1
+
+  };
+
+  if (!item) {
+
+    return identity;
+
+  }
+
+  const lifeModule =
+
+    window.MindspaceSpatialLife;
+
+  const skillModule =
+
+    window.MindspaceSpatialSkill;
+
+  const life =
+
+    lifeModule &&
+
+    typeof lifeModule.getTransform === "function"
+
+      ? lifeModule.getTransform(item.id)
+
+      : identity;
+
+  const skill =
+
+    skillModule &&
+
+    typeof skillModule.getTransform === "function"
+
+      ? skillModule.getTransform(
+
+          item.id,
+
+          W,
+
+          H,
+
+          now
+
+        )
+
+      : identity;
+
+  return {
+
+    dx: life.dx + skill.dx,
+
+    dy: life.dy + skill.dy,
+
+    rotation:
+
+      life.rotation + skill.rotation,
+
+    scale:
+
+      life.scale * skill.scale,
+
+    opacity:
+
+      life.opacity * skill.opacity
+
+  };
+
+}
+
  function drawCharacter(ctx, item, W, H, now) {
 
   if (
@@ -898,37 +997,19 @@ roleId: String(data.roleId),
    * STEP 03-A2｜獨立技能動態變換
    ***********************************************/
 
-  const skillModule =
+ 
+const transform = getVisualTransform(
 
-    window.MindspaceSpatialSkill;
+  item.id,
 
-  const transform = skillModule
+  W,
 
-    ? skillModule.getTransform(
+  H,
 
-        item.id,
+  now
 
-        W,
+);
 
-        H,
-
-        now
-
-      )
-
-    : {
-
-        dx: 0,
-
-        dy: 0,
-
-        rotation: 0,
-
-        scale: 1,
-
-        opacity: 1
-
-      };
 
   ctx.save();
 
@@ -1656,6 +1737,8 @@ window.addEventListener(
     setLifeProfile,
 
     getBounds,
+
+    getVisualTransform,
 
     getCharacter,
 
