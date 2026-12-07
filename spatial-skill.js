@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_ACTIVE: 24,
 
@@ -394,9 +394,150 @@
   /***********************************************
    * 04｜建立技能
    ***********************************************/
+ /***********************************************
+ * V1.1.0｜技能部位定位驗證
+ ***********************************************/
 
-  function play(characterId, skill, provenance) {
+function requiresPartAnchor(effect) {
 
+  if (!effect || effect.type === "MOTION") {
+
+    return false;
+
+  }
+
+  const part = String(
+
+    effect.part || ""
+
+  ).trim();
+
+  if (!part) {
+
+    return false;
+
+  }
+
+  return !/^(全身|整個身體|身體周圍|角色周圍|整體)$/.test(
+    part
+  );
+
+}
+
+
+function applySkillAnchors(
+
+  effects,
+
+  character,
+
+  anchors
+
+) {
+
+  for (const effect of effects) {
+
+    if (!requiresPartAnchor(effect)) {
+
+      continue;
+
+    }
+
+    const part = String(
+      effect.part
+    ).trim();
+
+    const matches = anchors.filter(
+
+      function(item) {
+
+        return (
+
+          item &&
+
+          item.part === part &&
+
+          item.characterId === character.id &&
+
+          item.characterRevision ===
+            character.revision &&
+
+          item.provider === "OpenAI" &&
+
+          item.verified === true &&
+
+          item.responseId &&
+
+          item.requestId &&
+
+          item.coordinateSpace ===
+            "CROPPED_CHARACTER" &&
+
+          Number.isFinite(item.u) &&
+
+          Number.isFinite(item.v) &&
+
+          item.u >= 0 &&
+
+          item.u <= 1 &&
+
+          item.v >= 0 &&
+
+          item.v <= 1
+
+        );
+
+      }
+
+    );
+
+    if (matches.length !== 1) {
+
+      throw new Error(
+
+        "尚未取得有效的技能部位：" + part
+
+      );
+
+    }
+
+    const anchor = matches[0];
+
+    effect.anchor = {
+
+      u: anchor.u,
+
+      v: anchor.v,
+
+      part: part,
+
+      characterRevision:
+        character.revision,
+
+      source: "CHILD_POINTING_OPENAI",
+
+      responseId: anchor.responseId,
+
+      requestId: anchor.requestId
+
+    };
+
+  }
+
+  return effects;
+
+}
+ function play(
+
+  characterId,
+
+  skill,
+
+  provenance,
+
+  anchors = []
+
+) {
     if (
 
       !provenance ||
@@ -460,7 +601,29 @@
       skill.effects
 
     );
+/***********************************************
+ * 技能發動前完成部位定位
+ ***********************************************/
 
+if (!Array.isArray(anchors)) {
+
+  throw new Error(
+
+    "技能定位資料格式錯誤"
+
+  );
+
+}
+
+applySkillAnchors(
+
+  prepared.effects,
+
+  character,
+
+  anchors
+
+);
     if (!prepared.effects.length) {
 
       throw new Error("沒有可執行的技能效果");
@@ -484,7 +647,9 @@
       id: id,
 
       characterId: String(characterId),
+characterRevision: character.revision,
 
+anchors: clone(anchors),
       name: String(
 
         skill.name || "想像技能"
