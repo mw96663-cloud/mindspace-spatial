@@ -14,12 +14,12 @@
 
    const CONFIG = {
 
- VERSION: "3.6.2",
+ VERSION: "3.6.3",
 
 MODEL_VERSION: 3,
 
 WORKER_URL:
-  "./spatial-tracking-worker.js?v=3.5.2",
+  "./spatial-tracking-worker.js?v=3.5.3",
   // AI 自適應掃描
   AI_INTERVAL: 1200,
 
