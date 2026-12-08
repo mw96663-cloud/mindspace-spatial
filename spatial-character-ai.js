@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.5.0",
+    VERSION: "1.5.1",
 
     MAX_QUEUE: 15,
 
@@ -562,7 +562,25 @@ creationId: item.creationId || null,
       ? characters.get(job.characterId)
 
       : findCharacter(scan.identity);
+/***********************************************
+ * FIX 02-A｜禁止首次生成覆蓋舊角色
+ ***********************************************/
 
+if (
+
+  job.initialOnly === true &&
+
+  previous
+
+) {
+
+  throw new Error(
+
+    "此作品已存在數位角色，禁止重複首次生成"
+
+  );
+
+}
     if (
 
       !previous &&
@@ -1174,7 +1192,25 @@ async function updateLifeProfile(character, job) {
     ? String(request.characterId)
 
     : null;
+/***********************************************
+ * FIX 02-A｜首次生成身分安全限制
+ ***********************************************/
 
+if (
+
+  request.initialOnly === true &&
+
+  characterId
+
+) {
+
+  throw new Error(
+
+    "首次生成不得指定既有數位角色"
+
+  );
+
+}
   const previous = characterId
 
     ? characters.get(characterId)
@@ -1292,43 +1328,46 @@ roleId: previous.roleId,
    * 04｜保留獨立生成工作
    ***********************************************/
 
-  const job = {
+ const job = {
 
-    id: requestId,
+  id: requestId,
 
-    generation: generation,
+  generation: generation,
 
-    characterId: characterId,
+  characterId: characterId,
 
-    scan: scan,
+  initialOnly:
+    request.initialOnly === true,
 
-    description: description,
+  scan: scan,
 
-    style: clean(request.style, 300),
+  description: description,
 
-    imagePrompt: clean(
+  style: clean(request.style, 300),
 
-      request.imagePrompt,
+  imagePrompt: clean(
 
-      1500
+    request.imagePrompt,
 
-    ),
+    1500
 
-    anchor: request.anchor
+  ),
 
-      ? {
+  anchor: request.anchor
 
-          u: request.anchor.u,
+    ? {
 
-          v: request.anchor.v
+        u: request.anchor.u,
 
-        }
+        v: request.anchor.v
 
-      : null,
+      }
 
-    createdAt: Date.now()
+    : null,
 
-  };
+  createdAt: Date.now()
+
+};
 
   acceptedRequests.add(requestId);
 
