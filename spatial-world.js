@@ -2028,28 +2028,41 @@ function stopWorldAnimation() {
      * 05｜AI 心智世界背景
      *******************************************/
 
-    const environmentDrawn =
+   /*******************************************
+ * 05｜AI 心智世界背景
+ *
+ * 柔和低飽和度背景
+ * 保留角色原始色彩
+ *******************************************/
 
-      window.MindspaceSpatialEnvironment &&
+ctx.save();
 
-      window.MindspaceSpatialEnvironment.draw(
+ctx.filter = "saturate(65%) brightness(108%) contrast(90%)";
 
-        ctx,
+const environmentDrawn =
 
-        W,
+  window.MindspaceSpatialEnvironment &&
 
-        H,
+  window.MindspaceSpatialEnvironment.draw(
 
-        now
+    ctx,
 
-      );
+    W,
+
+    H,
+
+    now
+
+  );
 
 
-    if (!environmentDrawn) {
+if (!environmentDrawn) {
 
-      original.drawWorld(time);
+  original.drawWorld(time);
 
-    }
+}
+
+ctx.restore();
 
 
     /*******************************************
