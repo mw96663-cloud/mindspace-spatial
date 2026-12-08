@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.13.0",
+    VERSION: "1.13.1",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -670,7 +670,7 @@ if (
 
         track.state !== "detected" ||
 
-        track.confidence < 0.45 ||
+        track.confidence < 0.40 ||
 
         track.alpha < 0.75
 
@@ -848,7 +848,7 @@ if (
 
         track.state === "detected" &&
 
-        track.confidence >= 0.45 &&
+        track.confidence >= 0.40 &&
 
         track.alpha >= 0.75
 
@@ -1206,37 +1206,79 @@ selectRole(id);
     );
   }
 /***********************************************
- * STEP 3.5.1｜命名與首次角色轉譯
+ * FIX 02-A
+ * 新作品獨立生成與命名管理
  ***********************************************/
 
 const pendingInitialCharacters = new Map();
 
+let initialNamingTimer = null;
+
 function requestInitialCharacter(role) {
 
-  const ai = getAI();
+  if (!role || role.characterId) {
 
-  const tracker =
-    window.MindspaceSpatialTracker;
+    return false;
+
+  }
 
   const scanModule =
     window.MindspaceSpatialScan;
+
+  if (!scanModule) return false;
+
+  const current =
+    scanModule.getCurrentIdentity(role.id);
+
+  if (!current) return false;
+
+  const scan =
+    scanModule.getScanByIdentity(
+      current.identity,
+      true
+    );
+
+  if (!scan) return false;
+
+  return generateIndependentCreation(scan);
+
+}
+
+
+/***********************************************
+ * 01｜每件實體作品獨立生成
+ ***********************************************/
+
+function generateIndependentCreation(scan) {
+
+  if (
+
+    !state.enabled ||
+
+    !scan ||
+
+    !scan.identity ||
+
+    scan.roleId == null ||
+
+    !scan.rawImage
+
+  ) {
+
+    return false;
+
+  }
+
+  const ai = getAI();
 
   const characterAI =
     window.MindspaceSpatialCharacterAI;
 
   if (
 
-    !state.enabled ||
-
-    !role ||
-
     !ai ||
 
     !ai.isAuthorized() ||
-
-    !tracker ||
-
-    !scanModule ||
 
     !characterAI
 
@@ -1246,59 +1288,78 @@ function requestInitialCharacter(role) {
 
   }
 
-  const track = tracker.getTracks().find(
-    function(item) {
+  const roleId = String(scan.roleId);
 
-      return (
+  const role = registerRole(roleId, {});
 
-        String(item.id) === String(role.id) &&
+  // 禁止不同掃描身分覆蓋同一角色。
 
-        item.visible === true &&
+  if (
 
-        item.state === "detected"
+    role.scanIdentity &&
 
-      );
+    role.scanIdentity !== scan.identity
 
-    }
-  );
+  ) {
 
-  if (!track) {
+    console.warn(
+
+      "[Mindspace Companion] 掃描身分衝突",
+
+      scan.identity
+
+    );
 
     return false;
 
   }
-const current =
-  scanModule.getCurrentIdentity(role.id);
 
-if (!current) {
+  // 已經生成的作品不得再次首次生成。
 
-  return false;
+  if (role.characterId) {
 
-}
+    return false;
 
-const cameraSession =
-  current.cameraSession;
+  }
 
-const identity =
-  current.identity;
+  // 正在生成的作品不得重複排入佇列。
 
-role.scanIdentity = identity;
+  if (
 
-role.trackBornAt =
-  current.trackBornAt;
+    pendingInitialCharacters.has(
+      scan.identity
+    )
 
-role.cameraSession =
-  current.cameraSession;
+  ) {
+
+    return false;
+
+  }
+
+  role.scanIdentity = scan.identity;
+
+  role.trackBornAt = scan.trackBornAt;
+
+  role.cameraSession = scan.cameraSession;
+
+  role.creationId =
+    scan.creationId || null;
+
+  role.initialGenerationPending = true;
+
+  role.initialRendered = false;
+
+  role.initialNamingOffered = false;
 
   const request = {
 
-    roleId: String(role.id),
+    roleId: roleId,
 
-    trackBornAt: track.bornAt,
+    identity: scan.identity,
 
-    cameraSession: cameraSession,
+    trackBornAt: scan.trackBornAt,
 
-    identity: identity,
+    cameraSession: scan.cameraSession,
 
     generation: state.generation,
 
@@ -1308,23 +1369,25 @@ role.cameraSession =
 
     description: [
 
-      "將兒童原本的 Plus-Plus 積木作品轉譯為完整數位角色。",
-
-      "作品名稱：" + role.name,
+      "將兒童原本的 Plus-Plus 積木作品轉譯為獨立數位角色。",
 
       role.description
         ? "兒童作品描述：" + role.description
         : "",
 
-      "保留原始積木的形狀、排列、比例、顏色及結構。",
+      "完整保留原始積木的形狀、顏色、排列、比例及結構。",
 
-      "只進行統一的 Plus-Plus 積木 2.5D 視覺風格轉譯。",
+      "使用統一的 Plus-Plus 積木 2.5D 視覺風格。",
 
-      "不得擅自增加眼睛、嘴巴、翅膀、尾巴、四肢或其他造型。",
+      "不得擅自新增眼睛、嘴巴、翅膀、尾巴、四肢或其他造型。",
 
-      "不得根據角色名稱自行改變作品外觀。",
+      "不得依據角色名稱擅自改變造型。",
 
-      "完整角色必須使用透明背景。"
+      "只生成一個獨立完整角色。",
+
+      "角色必須使用透明背景。",
+
+      "不得生成場景、地形、背景、其他角色或裝飾物。"
 
     ].filter(Boolean).join("\n"),
 
@@ -1332,47 +1395,60 @@ role.cameraSession =
 
   };
 
- const scan =
-  scanModule.getScanByIdentity(
+  pendingInitialCharacters.set(
 
-    identity,
+    scan.identity,
 
-    false
+    request
 
   );
 
-  if (!scan) {
+  try {
 
-    pendingInitialCharacters.set(
-      identity,
-      request
-    );
+    const jobId =
+      characterAI.enqueue(request);
+
+    if (!jobId) {
+
+      pendingInitialCharacters.delete(
+        scan.identity
+      );
+
+      role.initialGenerationPending = false;
+
+      return false;
+
+    }
 
     console.info(
 
-      "[Mindspace Companion] 已記住命名，等待自動掃描",
+      "[Mindspace Companion] 新作品自動生成",
 
-      role.name
+      {
+
+        roleId: roleId,
+
+        identity: scan.identity,
+
+        jobId: jobId
+
+      }
 
     );
-
-    return true;
-
-  }
-
-  pendingInitialCharacters.delete(identity);
-
-  try {
-
-    characterAI.enqueue(request);
 
     return true;
 
   } catch (error) {
 
+    pendingInitialCharacters.delete(
+      scan.identity
+    );
+
+    role.initialGenerationPending = false;
+
     console.warn(
 
-      "[Mindspace Companion] 首次角色生成未送出",
+      "[Mindspace Companion] 新作品生成失敗",
 
       error.message
 
@@ -1386,7 +1462,7 @@ role.cameraSession =
 
 
 /***********************************************
- * 掃描完成後，自動接續兒童命名需求
+ * 02｜掃描完成直接觸發真實 OpenAI
  ***********************************************/
 
 window.addEventListener(
@@ -1397,87 +1473,489 @@ window.addEventListener(
 
     const scan = event.detail;
 
-    if (!scan || !scan.identity) {
+    generateIndependentCreation(scan);
 
-      return;
+  }
 
-    }
-
-    const request =
-      pendingInitialCharacters.get(
-        scan.identity
-      );
-
-    if (!request) {
-
-      return;
-
-    }
-const role = state.roles.get(
-  String(request.roleId)
 );
 
-if (
 
-  !role ||
+/***********************************************
+ * 03｜尋找目前可確認的新作品
+ ***********************************************/
 
-  role.scanIdentity !== scan.identity ||
+function getVisibleInitialRoles() {
 
-  role.trackBornAt !== scan.trackBornAt ||
+  const tracker =
+    window.MindspaceSpatialTracker;
 
-  role.cameraSession !== scan.cameraSession
+  if (
 
-) {
+    !tracker ||
 
-  pendingInitialCharacters.delete(
-    scan.identity
-  );
+    !tracker.getStatus().running
 
-  console.warn(
+  ) {
 
-    "[Mindspace Companion] 已取消身分不一致的角色生成",
+    return [];
 
-    scan.identity
+  }
 
-  );
+  const tracks = tracker.getTracks();
 
-  return;
+  return Array.from(
+
+    state.roles.values()
+
+  ).filter(function(role) {
+
+    if (
+
+      !role.scanIdentity ||
+
+      role.progress.name
+
+    ) {
+
+      return false;
+
+    }
+
+    if (
+
+      !role.initialGenerationPending &&
+
+      !role.initialRendered
+
+    ) {
+
+      return false;
+
+    }
+
+    return tracks.some(function(track) {
+
+      return (
+
+        String(track.id) === role.id &&
+
+        track.bornAt === role.trackBornAt &&
+
+        track.visible === true &&
+
+        track.state === "detected" &&
+
+        track.confidence >= 0.40
+
+      );
+
+    });
+
+  });
 
 }
-    pendingInitialCharacters.delete(
-      scan.identity
+
+
+/***********************************************
+ * 04｜生成期間提前命名
+ ***********************************************/
+
+function protectInitialCreationName(text) {
+
+  const value = cleanText(text);
+
+  const match = value.match(
+
+    /^(?:這個叫|這隻叫|我想叫它|我想叫牠|它的名字叫|牠的名字叫|它叫做|牠叫做|他叫做|它叫|牠叫|他叫|叫做|叫)(.+)$/
+
+  );
+
+  if (!match) return null;
+
+  const name = match[1]
+
+    .replace(/[。！!]+$/, "")
+
+    .trim();
+
+  if (
+
+    !name ||
+
+    name.length > 20 ||
+
+    /[，！？、,.!?]/.test(name) ||
+
+    /(然後|而且|因為|可以|我想要)/.test(name)
+
+  ) {
+
+    return null;
+
+  }
+
+  const candidates =
+    getVisibleInitialRoles();
+
+  if (candidates.length > 1) {
+
+    return reply(
+
+      "我看到好幾個新作品，你想先幫哪一個取名字呢？",
+
+      "local"
+
+    );
+
+  }
+
+  if (candidates.length === 1) {
+
+    const role = candidates[0];
+
+    // 尚未顯示時只暫存名稱，
+    // 不修改任何已存在的角色。
+
+    if (!role.initialRendered) {
+
+      role.deferredName = name;
+
+      return reply(
+
+        "好呀！我先記住它叫" +
+
+        name +
+
+        "，等它來到我們的世界喔！",
+
+        "local"
+
+      );
+
+    }
+
+    selectedDigitalCharacterId = null;
+
+    if (!selectRole(role.id)) {
+
+      return reply(
+
+        "等我一下，我們等等再幫新作品取名字喔！",
+
+        "local"
+
+      );
+
+    }
+
+    saveName(role, name);
+
+    role.initialNamingOffered = true;
+
+    return reply(
+
+      "好呀！它叫" + name + "。",
+
+      "local"
+
+    );
+
+  }
+
+  const tracker =
+    window.MindspaceSpatialTracker;
+
+  const tracks =
+
+    tracker && tracker.getStatus().running
+
+      ? tracker.getTracks()
+
+      : [];
+
+  const hasNewCreation = tracks.some(
+
+    function(track) {
+
+      if (
+
+        !track.visible ||
+
+        track.state !== "detected" ||
+
+        track.confidence < 0.40
+
+      ) {
+
+        return false;
+
+      }
+
+      const role = state.roles.get(
+        String(track.id)
+      );
+
+      return !role || !role.characterId;
+
+    }
+
+  );
+
+  if (hasNewCreation) {
+
+    return reply(
+
+      "新的作品還在準備中，等它出現後我們再幫它取名字喔！",
+
+      "local"
+
+    );
+
+  }
+
+  // 若新作品仍在生成，但暫時離開鏡頭，
+  // 不得把不明確的命名套用到舊角色。
+
+  if (pendingInitialCharacters.size > 0) {
+
+    return reply(
+
+      "新的作品還在準備中，等它出現後再取名字吧！",
+
+      "local"
+
+    );
+
+  }
+
+  return null;
+
+}
+
+
+/***********************************************
+ * 05｜角色真正顯示後接續命名
+ ***********************************************/
+
+function scheduleInitialNaming() {
+
+  if (initialNamingTimer !== null) {
+
+    return;
+
+  }
+
+  initialNamingTimer = setTimeout(
+
+    function() {
+
+      initialNamingTimer = null;
+
+      if (!state.enabled) return;
+
+      if (
+
+        state.busy ||
+
+        state.guiding ||
+
+        (
+          state.pending &&
+          state.pending.type === "ANCHOR"
+        )
+
+      ) {
+
+        scheduleInitialNaming();
+
+        return;
+
+      }
+
+      const candidates = Array.from(
+
+        state.roles.values()
+
+      ).filter(function(role) {
+
+        return (
+
+          role.initialRendered === true &&
+
+          !role.progress.name &&
+
+          !role.initialNamingOffered
+
+        );
+
+      });
+
+      if (!candidates.length) return;
+
+      // 優先選擇仍在鏡頭中的新作品。
+
+      const visible =
+        getVisibleInitialRoles();
+
+      const visibleCandidates =
+        candidates.filter(function(role) {
+
+          return visible.includes(role);
+
+        });
+
+      let role = null;
+
+      if (visibleCandidates.length === 1) {
+
+        role = visibleCandidates[0];
+
+      } else if (
+
+        visibleCandidates.length === 0 &&
+
+        candidates.length === 1
+
+      ) {
+
+        role = candidates[0];
+
+      }
+
+      // 不擅自猜測多件作品的命名對象。
+
+      if (!role) return;
+
+      if (
+
+        state.pending &&
+
+        state.pending.type === "NAME" &&
+
+        state.pending.roleId !== role.id
+
+      ) {
+
+        scheduleInitialNaming();
+
+        return;
+
+      }
+
+      if (
+
+        state.quietMode &&
+
+        !role.deferredName
+
+      ) {
+
+        return;
+
+      }
+
+      selectedDigitalCharacterId = null;
+
+      if (!selectRole(role.id)) {
+
+        scheduleInitialNaming();
+
+        return;
+
+      }
+
+      if (role.deferredName) {
+
+        const name = role.deferredName;
+
+        delete role.deferredName;
+
+        saveName(role, name);
+
+        role.initialNamingOffered = true;
+
+        if (!state.quietMode) {
+
+          reply(
+
+            name + "來到我們的世界囉！",
+
+            "local"
+
+          );
+
+        }
+
+        return;
+
+      }
+
+      role.initialNamingOffered = true;
+
+      askName();
+
+    },
+
+    500
+
+  );
+
+}
+
+
+/***********************************************
+ * 06｜確認角色已真正進入世界
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:character-render-ready",
+
+  function(event) {
+
+    const character = event.detail;
+
+    if (
+
+      !character ||
+
+      !character.id ||
+
+      character.revision !== 1
+
+    ) {
+
+      return;
+
+    }
+
+    const role = state.roles.get(
+
+      String(character.roleId)
+
     );
 
     if (
 
-      !state.enabled ||
+      !role ||
 
-      request.generation !== state.generation ||
+      role.scanIdentity !== character.identity ||
 
-      Date.now() - request.createdAt > 300000 ||
+      role.trackBornAt !== character.trackBornAt ||
 
-      request.trackBornAt !== scan.trackBornAt ||
-
-      request.cameraSession !== scan.cameraSession
+      role.cameraSession !== character.cameraSession
 
     ) {
 
       return;
 
     }
-
-    const ai = getAI();
-
-    const characterAI =
-      window.MindspaceSpatialCharacterAI;
 
     if (
 
-      !ai ||
+      role.characterId &&
 
-      !ai.isAuthorized() ||
-
-      !characterAI
+      role.characterId !== character.id
 
     ) {
 
@@ -1485,27 +1963,98 @@ if (
 
     }
 
-    try {
+    role.characterId = character.id;
 
-      characterAI.enqueue(request);
+    role.characterRevision =
+      character.revision;
 
-      console.info(
+    role.initialGenerationPending = false;
 
-        "[Mindspace Companion] 掃描完成，接續命名生成",
+    role.initialRendered = true;
 
-        request.roleId
+    pendingInitialCharacters.delete(
 
-      );
+      role.scanIdentity
 
-    } catch (error) {
+    );
 
-      console.warn(
+    scheduleInitialNaming();
 
-        "[Mindspace Companion] 命名生成失敗",
+  }
 
-        error.message
+);
 
-      );
+
+/***********************************************
+ * 07｜生成失敗時保留既有角色
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:character-error",
+
+  function(event) {
+
+    const detail = event.detail || {};
+
+    if (detail.roleId == null) return;
+
+    const role = state.roles.get(
+
+      String(detail.roleId)
+
+    );
+
+    if (
+
+      !role ||
+
+      !role.initialGenerationPending ||
+
+      role.characterId
+
+    ) {
+
+      return;
+
+    }
+
+    role.initialGenerationPending = false;
+
+    pendingInitialCharacters.delete(
+
+      role.scanIdentity
+
+    );
+
+    console.warn(
+
+      "[Mindspace Companion] 首次生成未完成",
+
+      detail.message
+
+    );
+
+  }
+
+);
+
+
+/***********************************************
+ * 08｜清理命名排程
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:companion-stop",
+
+  function() {
+
+    if (initialNamingTimer !== null) {
+
+      clearTimeout(initialNamingTimer);
+
+      initialNamingTimer = null;
 
     }
 
@@ -1563,17 +2112,50 @@ window.addEventListener(
   }
 
 );
-  function saveName(role, name) {
+ /***********************************************
+ * FIX 02-A｜命名與圖片生成分離
+ ***********************************************/
+
+function saveName(role, name) {
 
   const value = cleanText(name).slice(0, 100);
 
   if (!role || !value) return false;
 
+  // 角色尚未真正出現在世界時，
+  // 只暫存兒童提供的名稱。
+
+  if (
+
+    role.initialGenerationPending &&
+
+    !role.initialRendered
+
+  ) {
+
+    role.deferredName = value;
+
+    return true;
+
+  }
+
   role.name = value;
 
   role.progress.name = true;
 
-  clearPending("named");
+  role.initialNamingOffered = true;
+
+  if (
+
+    state.pending &&
+
+    state.pending.roleId === role.id
+
+  ) {
+
+    clearPending("named");
+
+  }
 
   emit("mindspace:companion-role-updated", {
 
@@ -1595,11 +2177,9 @@ window.addEventListener(
 
   });
 
-  /***********************************************
-   * STEP 3.5.1｜命名後首次生成
-   ***********************************************/
-
-  requestInitialCharacter(role);
+  // 命名只更新名稱。
+  // 不呼叫 OpenAI 圖片生成。
+  // 不修改原始角色圖片。
 
   return true;
 
@@ -3751,7 +4331,29 @@ return reply(
 /***********************************************
  * STEP 02-E｜語音操作對象選擇
  ***********************************************/
+/***********************************************
+ * FIX 02-A｜新作品命名優先保護
+ ***********************************************/
 
+const protectedNameResult =
+
+  protectInitialCreationName(text);
+
+if (protectedNameResult) {
+
+  addHistory(
+
+    "child",
+
+    text,
+
+    "speech"
+
+  );
+
+  return protectedNameResult;
+
+}
 const namedCharacterSelected =
 
   resolveNamedCharacter(text);
