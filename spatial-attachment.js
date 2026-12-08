@@ -25,9 +25,9 @@
 
  const CONFIG = {
 
-  VERSION: "2.1.0",
+  VERSION: "2.1.1",
 
-  MIN_CONFIDENCE: 0.45,
+  MIN_CONFIDENCE: 0.40,
 
   MIN_ALPHA: 0.75,
 
