@@ -18,43 +18,43 @@
 
   if (window.MindspaceSpatialIdentity) return;
 
-  const CONFIG = {
+ const CONFIG = {
 
-    VERSION: "1.1.0",
+  VERSION: "1.1.1",
 
-    UPDATE_INTERVAL: 100,
+  UPDATE_INTERVAL: 100,
 
-    MAX_RECORDS: 150,
+  MAX_RECORDS: 150,
 
-    FRAME_TIMEOUT: 1500,
+  FRAME_TIMEOUT: 1500,
 
-    OCCLUSION_GRACE: 10000,
+  OCCLUSION_GRACE: 10000,
 
-    MIN_CONFIDENCE: 0.45,
+  MIN_CONFIDENCE: 0.40,
 
-    MIN_ALPHA: 0.65,
+  MIN_ALPHA: 0.65,
 
-    COLORS: [
+  COLORS: [
 
-      "#B58AF0",
+    "#B58AF0",
 
-      "#55D6A4",
+    "#55D6A4",
 
-      "#69B8FF",
+    "#69B8FF",
 
-      "#FFC66D",
+    "#FFC66D",
 
-      "#F58BB7",
+    "#F58BB7",
 
-      "#72D9DD",
+    "#72D9DD",
 
-      "#F28B82",
+    "#F28B82",
 
-      "#A5C96B"
+    "#A5C96B"
 
-    ]
+  ]
 
-  };
+};
 
   const records = new Map();
 
