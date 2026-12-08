@@ -1956,5 +1956,352 @@ setStatus(
 <script src="./spatial-ui.js?v=1.4.0"></script>
 
 
+<!-- =========================================
+     MINDSPACE SPATIAL FIREBASE V1.0.0
+========================================= -->
+
+<script
+  type="module"
+  src="./spatial-firebase.js?v=1.0.0">
+</script>
+
+
+<!-- =========================================
+     STEP 04-B1 Firebase 暫時測試面板
+========================================= -->
+
+<script>
+
+(function () {
+
+  if (document.getElementById("spatial-firebase-test")) {
+
+    return;
+
+  }
+
+  const panel = document.createElement("div");
+
+  panel.id = "spatial-firebase-test";
+
+  Object.assign(panel.style, {
+
+    position: "fixed",
+
+    right: "16px",
+
+    bottom: "16px",
+
+    width: "260px",
+
+    maxWidth: "85vw",
+
+    padding: "14px",
+
+    borderRadius: "14px",
+
+    background: "rgba(20,25,35,0.94)",
+
+    color: "#ffffff",
+
+    fontFamily: "Arial, sans-serif",
+
+    fontSize: "13px",
+
+    zIndex: "99999",
+
+    boxShadow: "0 4px 20px rgba(0,0,0,0.25)"
+
+  });
+
+
+  panel.innerHTML = `
+
+    <div style="
+      font-size:15px;
+      font-weight:bold;
+      margin-bottom:10px;
+    ">
+      Firebase 雲端素材庫測試
+    </div>
+
+    <div id="spatial-firebase-result"
+      style="
+        white-space:pre-wrap;
+        overflow-wrap:anywhere;
+        line-height:1.6;
+        margin-bottom:12px;
+      ">
+      等待測試
+    </div>
+
+    <button id="spatial-firebase-connect"
+      style="
+        width:100%;
+        padding:10px;
+        margin-bottom:8px;
+        border:0;
+        border-radius:8px;
+        background:#4285f4;
+        color:white;
+      ">
+      測試 Firebase 連線
+    </button>
+
+    <button id="spatial-firebase-upload"
+      style="
+        width:100%;
+        padding:10px;
+        border:0;
+        border-radius:8px;
+        background:#279b68;
+        color:white;
+      ">
+      測試 PNG 永久保存
+    </button>
+
+  `;
+
+
+  document.body.appendChild(panel);
+
+
+  const result = document.getElementById(
+
+    "spatial-firebase-result"
+
+  );
+
+  const connectButton = document.getElementById(
+
+    "spatial-firebase-connect"
+
+  );
+
+  const uploadButton = document.getElementById(
+
+    "spatial-firebase-upload"
+
+  );
+
+
+  function setBusy(busy) {
+
+    connectButton.disabled = busy;
+
+    uploadButton.disabled = busy;
+
+  }
+
+
+  function showError(error) {
+
+    result.textContent =
+
+      "❌ 測試失敗\n"
+
+      + (error.code || "") + "\n"
+
+      + (error.message || String(error));
+
+  }
+
+
+  function getModule() {
+
+    const module = window.MindspaceSpatialFirebase;
+
+    if (!module) {
+
+      throw new Error(
+
+        "Firebase 模組尚未載入，請重新整理頁面"
+
+      );
+
+    }
+
+    return module;
+
+  }
+
+
+  /*********************************************
+   * 測試 1｜真實連線
+   *********************************************/
+
+  connectButton.addEventListener(
+
+    "click",
+
+    async function () {
+
+      setBusy(true);
+
+      result.textContent = "正在連線 Firebase...";
+
+      try {
+
+        const firebase = getModule();
+
+        const status = await firebase.testConnection();
+
+        result.textContent =
+
+          "✅ Firebase 真實連線成功\n"
+
+          + "✅ 身分驗證成功\n"
+
+          + "匿名登入：" + status.anonymous + "\n"
+
+          + "✅ Firestore 讀取成功\n"
+
+          + "資料集合：" + status.collection + "\n"
+
+          + "本次讀取素材：" + status.assetCount + "\n"
+
+          + "Storage：尚需上傳測試";
+
+      } catch (error) {
+
+        showError(error);
+
+      } finally {
+
+        setBusy(false);
+
+      }
+
+    }
+
+  );
+
+
+  /*********************************************
+   * 測試 2｜建立測試 PNG 並永久保存
+   *********************************************/
+
+  uploadButton.addEventListener(
+
+    "click",
+
+    async function () {
+
+      const confirmed = window.confirm(
+
+        "這將建立一個永久保存的測試素材。"
+
+        + "之後需要管理員才能刪除，是否繼續？"
+
+      );
+
+      if (!confirmed) {
+
+        return;
+
+      }
+
+      setBusy(true);
+
+      result.textContent = "正在上傳測試素材...";
+
+      try {
+
+        const firebase = getModule();
+
+        const canvas = document.createElement("canvas");
+
+        canvas.width = 128;
+
+        canvas.height = 128;
+
+        const ctx = canvas.getContext("2d");
+
+        ctx.fillStyle = "#77B9E8";
+
+        ctx.fillRect(32, 8, 64, 112);
+
+        ctx.fillRect(8, 32, 112, 64);
+
+        ctx.fillStyle = "#26354A";
+
+        ctx.beginPath();
+
+        ctx.arc(48, 50, 5, 0, Math.PI * 2);
+
+        ctx.arc(80, 50, 5, 0, Math.PI * 2);
+
+        ctx.fill();
+
+        const image = canvas.toDataURL("image/png");
+
+        const asset = await firebase.saveAsset({
+
+          name: "Firebase 連線測試素材",
+
+          type: "character",
+
+          description: "STEP 04-B1 技術測試，非兒童作品",
+
+          image
+
+        });
+
+        const restored = await firebase.getAsset(asset.id);
+
+        if (!restored) {
+
+          throw new Error("無法從伺服器還原測試素材");
+
+        }
+
+        const preview = new Image();
+
+        preview.src = restored.imageURL;
+
+        await preview.decode();
+
+        result.textContent =
+
+          "✅ Storage 圖片上傳成功\n"
+
+          + "✅ Firestore 資料寫入成功\n"
+
+          + "✅ 伺服器重新讀取成功\n"
+
+          + "✅ 雲端圖片載入成功\n"
+
+          + "素材 ID：\n" + asset.id;
+
+        preview.style.width = "70px";
+
+        preview.style.height = "70px";
+
+        preview.style.objectFit = "contain";
+
+        preview.style.display = "block";
+
+        preview.style.marginTop = "8px";
+
+        result.appendChild(preview);
+
+      } catch (error) {
+
+        showError(error);
+
+      } finally {
+
+        setBusy(false);
+
+      }
+
+    }
+
+  );
+
+})();
+
+</script>
+
 </body>
 </html>
