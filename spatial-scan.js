@@ -24,33 +24,33 @@
    * 01｜設定
    ***********************************************/
 
-  const CONFIG = {
+const CONFIG = {
 
-    VERSION: "1.3.0",
+  VERSION: "1.3.1",
 
-    UPDATE_INTERVAL: 100,
+  UPDATE_INTERVAL: 100,
 
-    STABLE_DURATION: 800,
+  STABLE_DURATION: 800,
 
-    MIN_SAMPLES: 3,
+  MIN_SAMPLES: 3,
 
-    MAX_SAMPLE_GAP: 1200,
+  MAX_SAMPLE_GAP: 1200,
 
-    MAX_TRACK_AGE: 1000,
+  MAX_TRACK_AGE: 1000,
 
-    MIN_CONFIDENCE: 0.45,
+  MIN_CONFIDENCE: 0.40,
 
-    MIN_ALPHA: 0.75,
+  MIN_ALPHA: 0.75,
 
-    MAX_POSITION_CHANGE: 0.025,
+  MAX_POSITION_CHANGE: 0.025,
 
-    MAX_SIZE_CHANGE: 0.15,
+  MAX_SIZE_CHANGE: 0.15,
 
-    MAX_SCANS: 30,
+  MAX_SCANS: 30,
 
-    RETRY_INTERVAL: 1500
+  RETRY_INTERVAL: 1500
 
-  };
+};
 
 
   /***********************************************
