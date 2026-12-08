@@ -1,4 +1,3 @@
-
 /*************************************************
  * Mindspace Spatial Tracker V3.0
  *
@@ -14,12 +13,13 @@
 
    const CONFIG = {
 
- VERSION: "3.6.3",
+  VERSION: "3.6.0",
 
-MODEL_VERSION: 3,
+  MODEL_VERSION: 3,
 
-WORKER_URL:
-  "./spatial-tracking-worker.js?v=3.5.3",
+  WORKER_URL:
+    "./spatial-tracking-worker.js?v=3.5.1",
+
   // AI 自適應掃描
   AI_INTERVAL: 1200,
 
