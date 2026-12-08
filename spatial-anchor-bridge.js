@@ -16,7 +16,7 @@
 
 const CONFIG = {
 
-  VERSION: "1.3.0",
+  VERSION: "1.3.1",
 
   INTERVAL: 100,
 
@@ -862,33 +862,34 @@ function tryAutoConfirmSkill() {
       reason: reason
     };
   }
-// 技能使用獨立的即時停留確認，
-// 不使用原本保留的語音定位快照。
-
-if (
-
-  pending &&
-
-  pending.purpose === "SKILL"
-
-) {
-
-  const success = tryAutoConfirmSkill();
-
-  return {
-
-    success: success,
-
-    reason: success
-
-      ? "SKILL_AUTO_CONFIRMED"
-
-      : "WAITING_STABLE_SKILL_POINT"
-
-  };
-
-}
   function confirm(pending) {
+
+    // 技能使用獨立的即時停留確認，
+    // 不使用原本保留的語音定位快照。
+
+    if (
+
+      pending &&
+
+      pending.purpose === "SKILL"
+
+    ) {
+
+      const success = tryAutoConfirmSkill();
+
+      return {
+
+        success: success,
+
+        reason: success
+
+          ? "SKILL_AUTO_CONFIRMED"
+
+          : "WAITING_STABLE_SKILL_POINT"
+
+      };
+
+    }
 
     if (
       !state.enabled ||
