@@ -1954,7 +1954,50 @@ setStatus(
 <!-- 11｜Mindspace UI -->
 <script src="./spatial-identity.js?v=1.1.1"></script>
 <script src="./spatial-ui.js?v=1.4.0"></script>
+<!-- 暫時性角色生成錯誤診斷 -->
+<script>
+(function () {
 
+  "use strict";
+
+  window.addEventListener(
+    "mindspace:character-ai-stage",
+    function (event) {
+
+      const detail = event.detail || {};
+
+      if (detail.stage === "FAILED") {
+
+        alert(
+          "【AI 角色生成失敗】\n\n" +
+          (detail.message || "未知錯誤")
+        );
+
+      }
+
+    }
+  );
+
+  window.addEventListener(
+    "mindspace:character-render-stage",
+    function (event) {
+
+      const detail = event.detail || {};
+
+      if (detail.stage === "FAILED") {
+
+        alert(
+          "【角色圖片載入失敗】\n\n" +
+          (detail.message || "未知錯誤")
+        );
+
+      }
+
+    }
+  );
+
+})();
+</script>
 
 
 </body>
