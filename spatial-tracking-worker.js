@@ -1,6 +1,8 @@
 
 /*************************************************
- * Mindspace Spatial Tracking Worker V3.5.1
+ * Mindspace Spatial Tracking Worker V3.5.2
+ *
+ * FIX 02-B｜作品身分恢復門檻統一
  *
  * Sparse Feature Motion Tracking
  *
@@ -64,7 +66,7 @@ APPEARANCE_GRID: 24,
 
 APPEARANCE_MIN_SAMPLES: 30,
 
-REID_MIN_CONFIDENCE: 0.55,
+REID_MIN_CONFIDENCE: 0.40,
 
 REID_MIN_SIMILARITY: 0.84,
 
