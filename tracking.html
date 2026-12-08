@@ -2121,5 +2121,167 @@ setStatus(
 </script>
 
 
+<script>
+(function () {
+
+  "use strict";
+
+  if (document.getElementById("skill-debug-panel")) {
+    return;
+  }
+
+  const panel = document.createElement("div");
+
+  panel.id = "skill-debug-panel";
+
+  Object.assign(panel.style, {
+
+    position: "fixed",
+    bottom: "12px",
+    left: "12px",
+    zIndex: "999999",
+    background: "rgba(0,0,0,0.88)",
+    color: "#ffffff",
+    padding: "12px",
+    borderRadius: "10px",
+    fontSize: "12px",
+    lineHeight: "1.5",
+    width: "300px",
+    maxWidth: "85vw",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    pointerEvents: "none"
+
+  });
+
+  document.body.appendChild(panel);
+
+  let lastError = "--";
+
+  let lastEvent = "--";
+
+  let lastReply = "--";
+
+  window.addEventListener(
+    "mindspace:companion-error",
+    function (event) {
+
+      lastError = String(
+        event.detail?.message || "未知錯誤"
+      );
+
+      lastEvent = "COMPANION_ERROR";
+
+    }
+  );
+
+  window.addEventListener(
+    "mindspace:companion-reply",
+    function (event) {
+
+      lastReply = String(
+        event.detail?.text || "--"
+      );
+
+    }
+  );
+
+  window.addEventListener(
+    "mindspace:skill-started",
+    function () {
+
+      lastEvent = "SKILL_STARTED";
+
+    }
+  );
+
+  function update() {
+
+    try {
+
+      const companion =
+        window.MindspaceSpatialCompanion;
+
+      const status =
+        companion &&
+        typeof companion.getStatus === "function"
+
+          ? companion.getStatus()
+
+          : {};
+
+      const pending = status.pending || {};
+
+      const modules = [
+
+        ["AI", window.MindspaceSpatialAI],
+
+        ["Companion", companion],
+
+        ["Skill", window.MindspaceSpatialSkill],
+
+        ["SkillMemory", window.MindspaceSpatialSkillMemory],
+
+        ["BodyMemory", window.MindspaceSpatialBodyMemory],
+
+        ["SkillPosition", window.MindspaceSpatialSkillPosition]
+
+      ];
+
+      panel.textContent = [
+
+        "Mindspace FIX 03-B1",
+
+        "--------------------------",
+
+        ...modules.map(function (item) {
+
+          return item[0] + ": " +
+
+            (item[1] ? "READY" : "MISSING");
+
+        }),
+
+        "--------------------------",
+
+        "角色：" + (status.activeRoleName || "--"),
+
+        "忙碌：" + Boolean(status.busy),
+
+        "任務：" + (pending.type || "--"),
+
+        "用途：" + (pending.purpose || "--"),
+
+        "部位：" + (pending.part || "--"),
+
+        "事件：" + lastEvent,
+
+        "--------------------------",
+
+        "錯誤：" +
+
+          (status.lastError || lastError),
+
+        "姐姐：" + lastReply
+
+      ].join("\n");
+
+    } catch (error) {
+
+      panel.textContent =
+
+        "診斷面板錯誤：" + error.message;
+
+    }
+
+  }
+
+  setInterval(update, 300);
+
+  update();
+
+})();
+</script>
+
 </body>
 </html>
