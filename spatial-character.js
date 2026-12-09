@@ -21,27 +21,29 @@
 
   if (window.MindspaceSpatialCharacter) return;
 
-  const CONFIG = {
+ const CONFIG = {
 
-    VERSION: "1.5.0",
+  VERSION: "1.5.1",
 
-    MAX_CHARACTERS: 30,
+  MAX_CHARACTERS: 30,
 
-    ALPHA_THRESHOLD: 16,
+  ALPHA_THRESHOLD: 16,
 
-    CROP_PADDING: 3,
+  CROP_PADDING: 3,
 
-    FADE_DURATION: 850,
+  FADE_DURATION: 850,
 
-    IMAGE_TIMEOUT: 20000,
+  IMAGE_TIMEOUT: 20000,
 
-    MIN_SCALE: 0.2,
+  DEFAULT_SCALE: 0.75,
 
-    MAX_SCALE: 4,
+  MIN_SCALE: 0.2,
 
-    MAX_IMAGE_SIZE: 2048
+  MAX_SCALE: 4,
 
-  };
+  MAX_IMAGE_SIZE: 2048
+
+};
 
   const characters = new Map();
 
@@ -648,12 +650,11 @@ roleId: String(data.roleId),
 
           : { ...data.position },
 
-        scale: latest
+       scale: latest
 
-          ? latest.scale
+  ? latest.scale
 
-          : 1,
-
+  : CONFIG.DEFAULT_SCALE,
         rotation: latest
 
           ? latest.rotation
