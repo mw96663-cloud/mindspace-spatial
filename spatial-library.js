@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
 
     MAX_NAME_LENGTH: 100,
 
@@ -897,6 +897,259 @@ async function saveEnvironment(
   }
 
 
+/***********************************************
+ * LIBRARY｜下載雲端原始 PNG
+ ***********************************************/
+
+async function downloadLibraryPNG(asset) {
+
+  if (!asset || !asset.imageURL) {
+
+    throw new Error("找不到雲端素材圖片");
+
+  }
+
+  const response = await fetch(asset.imageURL);
+
+  if (!response.ok) {
+
+    throw new Error(
+
+      "雲端圖片讀取失敗：" +
+
+      response.status
+
+    );
+
+  }
+
+  const blob = await response.blob();
+
+  if (
+
+    blob.size <= 0 ||
+
+    blob.size > 10 * 1024 * 1024
+
+  ) {
+
+    throw new Error("雲端圖片容量不正確");
+
+  }
+
+  const header = new Uint8Array(
+
+    await blob.slice(0, 8).arrayBuffer()
+
+  );
+
+  const pngSignature = [
+
+    137, 80, 78, 71, 13, 10, 26, 10
+
+  ];
+
+  if (
+
+    !pngSignature.every(
+
+      (value, index) => header[index] === value
+
+    )
+
+  ) {
+
+    throw new Error("雲端素材不是有效 PNG");
+
+  }
+
+  const pngBlob = new Blob(
+
+    [blob],
+
+    { type: "image/png" }
+
+  );
+
+  return await new Promise(
+
+    function(resolve, reject) {
+
+      const reader = new FileReader();
+
+      reader.onload = function() {
+
+        resolve(reader.result);
+
+      };
+
+      reader.onerror = function() {
+
+        reject(new Error("PNG 圖片轉換失敗"));
+
+      };
+
+      reader.readAsDataURL(pngBlob);
+
+    }
+
+  );
+
+}
+
+
+/***********************************************
+ * LIBRARY｜加入心智空間
+ ***********************************************/
+
+async function importAsset(
+
+  assetId,
+
+  position = {}
+
+) {
+
+  const id = String(assetId || "");
+
+  if (!id) {
+
+    throw new Error("缺少素材 ID");
+
+  }
+
+  const asset = await getAsset(id);
+
+  if (
+
+    !asset ||
+
+    asset.sourceWorld !== "spatial" ||
+
+    asset.schemaVersion !== 1
+
+  ) {
+
+    throw new Error("不是有效的 Spatial 素材");
+
+  }
+
+  if (
+
+    !["character", "environment"].includes(
+
+      asset.type
+
+    )
+
+  ) {
+
+    throw new Error("不支援的素材類型");
+
+  }
+
+  const imageSource =
+
+    await downloadLibraryPNG(asset);
+
+  let result;
+
+  if (asset.type === "character") {
+
+    const renderer =
+
+      window.MindspaceSpatialCharacter;
+
+    if (
+
+      !renderer ||
+
+      typeof renderer.importLibraryCharacter
+
+        !== "function"
+
+    ) {
+
+      throw new Error("角色還原模組尚未載入");
+
+    }
+
+    result = await renderer.importLibraryCharacter(
+
+      asset,
+
+      imageSource,
+
+      position
+
+    );
+
+  } else {
+
+    const environment =
+
+      window.MindspaceSpatialEnvironment;
+
+    if (
+
+      !environment ||
+
+      typeof environment.importLibraryEnvironment
+
+        !== "function"
+
+    ) {
+
+      throw new Error("環境還原模組尚未載入");
+
+    }
+
+    result = await environment.importLibraryEnvironment(
+
+      asset,
+
+      imageSource,
+
+      position
+
+    );
+
+  }
+
+  if (!result || !result.id) {
+
+    throw new Error("素材還原失敗");
+
+  }
+
+  emit("imported", {
+
+    assetId: id,
+
+    instanceId: result.id,
+
+    type: asset.type,
+
+    name: asset.name,
+
+    position: { ...position }
+
+  });
+
+  return {
+
+    ...result,
+
+    assetId: id,
+
+    type: asset.type,
+
+    name: asset.name
+
+  };
+
+}
+
   /***********************************************
    * 11｜診斷資訊
    ***********************************************/
@@ -943,7 +1196,9 @@ async function saveEnvironment(
     listAssets,
 
     getAsset,
-
+    
+importAsset,
+    
     getStatus
 
   });
