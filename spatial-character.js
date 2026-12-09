@@ -23,7 +23,7 @@
 
  const CONFIG = {
 
-  VERSION: "1.5.1",
+  VERSION: "1.5.2",
 
   MAX_CHARACTERS: 30,
 
@@ -795,6 +795,294 @@ roleId: String(data.roleId),
 
   }
 
+/***********************************************
+ * LIBRARY｜還原雲端數位角色
+ *
+ * 不重新生成圖片
+ * 不綁定實體追蹤
+ * 每次建立獨立角色
+ ***********************************************/
+
+async function importLibraryCharacter(
+
+  asset,
+
+  imageSource,
+
+  position = {}
+
+) {
+
+  if (
+
+    !asset ||
+
+    asset.type !== "character" ||
+
+    asset.sourceWorld !== "spatial" ||
+
+    !asset.id ||
+
+    typeof imageSource !== "string" ||
+
+    !imageSource.startsWith("data:image/png;base64,")
+
+  ) {
+
+    throw new Error("角色素材資料不正確");
+
+  }
+
+  if (
+
+    characters.size + pending.size >=
+
+    CONFIG.MAX_CHARACTERS
+
+  ) {
+
+    throw new Error("世界角色數量已達上限");
+
+  }
+
+  const id = "library-" + crypto.randomUUID();
+
+  const revision =
+
+    Number.isSafeInteger(asset.characterRevision) &&
+
+    asset.characterRevision >= 1
+
+      ? asset.characterRevision
+
+      : 1;
+
+  const currentGeneration = generation;
+
+  const ticket = {
+
+    revision,
+
+    generation: currentGeneration
+
+  };
+
+  pending.set(id, ticket);
+
+  try {
+
+    const image = await loadImage(imageSource);
+
+    if (
+
+      generation !== currentGeneration ||
+
+      pending.get(id) !== ticket
+
+    ) {
+
+      throw new Error("素材載入已取消");
+
+    }
+
+    const cropped = cropTransparentImage(image);
+
+    const transform =
+
+      asset.characterTransform || {};
+
+    function numberOr(value, fallback) {
+
+      return Number.isFinite(value)
+
+        ? value
+
+        : fallback;
+
+    }
+
+    const p = {
+
+      x: clamp(
+
+        numberOr(position.x, 0.5),
+
+        0.02,
+
+        0.98
+
+      ),
+
+      y: clamp(
+
+        numberOr(position.y, 0.5),
+
+        0.02,
+
+        0.98
+
+      ),
+
+      width: clamp(
+
+        numberOr(transform.width, 0.18),
+
+        0.02,
+
+        1
+
+      ),
+
+      height: clamp(
+
+        numberOr(transform.height, 0.18),
+
+        0.02,
+
+        1
+
+      )
+
+    };
+
+    const item = {
+
+      id,
+
+      scanId: null,
+
+      identity: null,
+
+      creationId: id,
+
+      roleId: id,
+
+      trackId: null,
+
+      trackBornAt: null,
+
+      cameraSession: null,
+
+      source: "LIBRARY",
+
+      parentAssetId: String(asset.id),
+
+      libraryName: String(
+
+        asset.name || ""
+
+      ).slice(0, 100),
+
+      revision,
+
+      description: asset.description || "",
+
+      lifeProfile: null,
+
+      sourceImage: imageSource,
+
+      imageCanvas: cropped.canvas,
+
+      imageWidth: cropped.width,
+
+      imageHeight: cropped.height,
+
+      imageAspect: cropped.aspect,
+
+      imageCrop: cropped.crop,
+
+      originalPosition: { ...p },
+
+      position: { ...p },
+
+      scale: clamp(
+
+        numberOr(
+
+          transform.scale,
+
+          CONFIG.DEFAULT_SCALE
+
+        ),
+
+        CONFIG.MIN_SCALE,
+
+        CONFIG.MAX_SCALE
+
+      ),
+
+      rotation: numberOr(
+
+        transform.rotation,
+
+        0
+
+      ),
+
+      opacity: 1,
+
+      visible: true,
+
+      linked: false,
+
+      controlMode: "FREE",
+
+      createdAt: Date.now(),
+
+      updatedAt: Date.now(),
+
+      fadeStartedAt: performance.now(),
+
+      provenance: {
+
+        ...(asset.imageProvenance || {})
+
+      }
+
+    };
+
+    characters.set(id, item);
+
+    completedCount++;
+
+    lastCharacterId = id;
+
+    lastError = "";
+
+    setStage("READY", {
+
+      characterId: id,
+
+      revision,
+
+      source: "LIBRARY"
+
+    });
+
+    const result = serialize(item);
+
+    emit(
+
+      "mindspace:library-character-imported",
+
+      result
+
+    );
+
+    return result;
+
+  } finally {
+
+    if (pending.get(id) === ticket) {
+
+      pending.delete(id);
+
+    }
+
+  }
+
+}
+ 
   /***********************************************
    * 06｜計算角色繪製位置
    ***********************************************/
@@ -1244,22 +1532,27 @@ const transform = getVisualTransform(
 
   function setLinked(id, linked) {
 
-    const item = characters.get(String(id));
+  const item = characters.get(String(id));
 
-    if (!item) return false;
+  if (!item) return false;
 
-    item.linked = Boolean(linked);
+  if (item.source === "LIBRARY" && linked) {
 
-    item.controlMode = item.linked
-
-      ? "SCAN_POSITION"
-
-      : "FREE";
-
-    return true;
+    return false;
 
   }
 
+  item.linked = Boolean(linked);
+
+  item.controlMode = item.linked
+
+    ? "SCAN_POSITION"
+
+    : "FREE";
+
+  return true;
+
+}
   function setVisible(id, visible) {
 
     const item = characters.get(String(id));
@@ -1313,7 +1606,11 @@ const transform = getVisualTransform(
     const result = {
 
       id: item.id,
+source: item.source || "SCAN",
 
+parentAssetId: item.parentAssetId || null,
+
+libraryName: item.libraryName || "",
       scanId: item.scanId,
 
       identity: item.identity,
@@ -1722,7 +2019,7 @@ window.addEventListener(
     draw,
 
     addCharacter,
-
+   importLibraryCharacter,
     setPosition,
 
     setSize,
