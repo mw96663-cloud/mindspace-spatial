@@ -20,7 +20,7 @@
 
   if (window.MindspaceSpatialLibraryUI) return;
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
 
   const $ = id => document.getElementById(id);
 
@@ -567,8 +567,7 @@
 
       state.cloudAssets.length
 
-        ? "一起延續大家的想像！"
-
+        ? "拖曳作品到世界，或點一下直接加入！"
         : "還沒有作品，來收藏第一個作品吧！"
 
     );
@@ -788,6 +787,623 @@
    * 09｜建立作品圖卡
    ***********************************************/
 
+/***********************************************
+ * LIBRARY｜手指與滑鼠拖曳
+ ***********************************************/
+
+let libraryDrag = null;
+
+let libraryImporting = false;
+
+let suppressLibraryClickUntil = 0;
+
+
+/***********************************************
+ * 顯示加入結果
+ ***********************************************/
+
+function showLibraryMessage(message, error = false) {
+
+  let toast = $("ms-library-toast");
+
+  if (!toast) {
+
+    toast = document.createElement("div");
+
+    toast.id = "ms-library-toast";
+
+    Object.assign(toast.style, {
+
+      position: "absolute",
+
+      left: "50%",
+
+      bottom: "24px",
+
+      transform: "translateX(-50%)",
+
+      padding: "12px 20px",
+
+      borderRadius: "18px",
+
+      color: "#ffffff",
+
+      fontSize: "15px",
+
+      fontWeight: "bold",
+
+      textAlign: "center",
+
+      maxWidth: "85%",
+
+      zIndex: "12000",
+
+      pointerEvents: "none"
+
+    });
+
+    $("stage").appendChild(toast);
+
+  }
+
+  toast.textContent = message;
+
+  toast.style.background = error
+
+    ? "#a95050"
+
+    : "#47765e";
+
+  toast.style.display = "block";
+
+  clearTimeout(toast.hideTimer);
+
+  toast.hideTimer = setTimeout(function() {
+
+    toast.style.display = "none";
+
+  }, 3500);
+
+}
+
+
+/***********************************************
+ * 計算世界實際位置
+ ***********************************************/
+
+function getLibraryDropPosition(clientX, clientY) {
+
+  const canvas = $("output");
+
+  if (!canvas) return null;
+
+  const rect = canvas.getBoundingClientRect();
+
+  if (
+
+    rect.width <= 0 ||
+
+    rect.height <= 0 ||
+
+    canvas.width <= 0 ||
+
+    canvas.height <= 0
+
+  ) return null;
+
+  let left = rect.left;
+
+  let top = rect.top;
+
+  let width = rect.width;
+
+  let height = rect.height;
+
+  const fit = getComputedStyle(canvas).objectFit;
+
+  if (fit === "contain") {
+
+    const scale = Math.min(
+
+      rect.width / canvas.width,
+
+      rect.height / canvas.height
+
+    );
+
+    width = canvas.width * scale;
+
+    height = canvas.height * scale;
+
+    left += (rect.width - width) / 2;
+
+    top += (rect.height - height) / 2;
+
+  }
+
+  const x = (clientX - left) / width;
+
+  const y = (clientY - top) / height;
+
+  if (
+
+    x < 0 || x > 1 ||
+
+    y < 0 || y > 1
+
+  ) {
+
+    return null;
+
+  }
+
+  return { x, y };
+
+}
+
+
+/***********************************************
+ * 建立拖曳預覽
+ ***********************************************/
+
+function createLibraryGhost(card, item) {
+
+  const ghost = document.createElement("div");
+
+  Object.assign(ghost.style, {
+
+    position: "absolute",
+
+    width: "112px",
+
+    height: "112px",
+
+    borderRadius: "18px",
+
+    background: "rgba(255,255,255,0.88)",
+
+    boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+
+    border: "2px solid #78a58b",
+
+    pointerEvents: "none",
+
+    zIndex: "12001",
+
+    display: "flex",
+
+    alignItems: "center",
+
+    justifyContent: "center",
+
+    overflow: "hidden",
+
+    transform: "translate(-50%,-50%)"
+
+  });
+
+  const source = card.querySelector("img");
+
+  if (source && source.complete && source.naturalWidth) {
+
+    const image = source.cloneNode(false);
+
+    image.draggable = false;
+
+    Object.assign(image.style, {
+
+      width: "100%",
+
+      height: "100%",
+
+      objectFit: "contain",
+
+      pointerEvents: "none"
+
+    });
+
+    ghost.appendChild(image);
+
+  } else {
+
+    ghost.textContent = item.name || "素材";
+
+    ghost.style.color = "#47765e";
+
+  }
+
+  $("stage").appendChild(ghost);
+
+  return ghost;
+
+}
+
+function moveLibraryGhost(ghost, x, y) {
+
+  const rect = $("stage").getBoundingClientRect();
+
+  ghost.style.left = (x - rect.left) + "px";
+
+  ghost.style.top = (y - rect.top) + "px";
+
+}
+
+
+/***********************************************
+ * 執行真實雲端素材還原
+ ***********************************************/
+
+async function addLibraryItem(item, position) {
+
+  if (libraryImporting) return;
+
+  libraryImporting = true;
+
+  showLibraryMessage("正在加入 " + item.name + "…");
+
+  try {
+
+    const library = getLibrary();
+
+    const result = await library.importAsset(
+
+      item.id,
+
+      position
+
+    );
+
+    if (!result || !result.id) {
+
+      throw new Error("素材沒有成功加入世界");
+
+    }
+
+    showLibraryMessage(
+
+      item.name + " 已加入世界！"
+
+    );
+
+  } catch (error) {
+
+    showLibraryMessage(
+
+      error.message || "素材加入失敗",
+
+      true
+
+    );
+
+  } finally {
+
+    libraryImporting = false;
+
+  }
+
+}
+
+
+/***********************************************
+ * 結束拖曳
+ ***********************************************/
+
+function finishLibraryDrag(event, cancelled = false) {
+
+  const drag = libraryDrag;
+
+  if (
+
+    !drag ||
+
+    event.pointerId !== drag.pointerId
+
+  ) return;
+
+  libraryDrag = null;
+
+  window.removeEventListener(
+
+    "pointermove",
+
+    handleLibraryDragMove,
+
+    true
+
+  );
+
+  window.removeEventListener(
+
+    "pointerup",
+
+    handleLibraryDragEnd,
+
+    true
+
+  );
+
+  window.removeEventListener(
+
+    "pointercancel",
+
+    handleLibraryDragCancel,
+
+    true
+
+  );
+
+  if (drag.ghost) {
+
+    drag.ghost.remove();
+
+  }
+
+  if (!drag.started) return;
+
+  suppressLibraryClickUntil = Date.now() + 500;
+
+  if (cancelled) return;
+
+  event.preventDefault();
+
+  event.stopPropagation();
+
+  const target = document.elementFromPoint(
+
+    event.clientX,
+
+    event.clientY
+
+  );
+
+  if (
+
+    target &&
+
+    target.closest(
+
+      "#ms-toolbar, #ms-library-drawer"
+
+    )
+
+  ) {
+
+    showLibraryMessage("請將作品放在世界裡");
+
+    return;
+
+  }
+
+  const position = getLibraryDropPosition(
+
+    event.clientX,
+
+    event.clientY
+
+  );
+
+  if (!position) {
+
+    showLibraryMessage("請將作品放在世界裡");
+
+    return;
+
+  }
+
+  addLibraryItem(drag.item, position);
+
+}
+
+function handleLibraryDragEnd(event) {
+
+  finishLibraryDrag(event, false);
+
+}
+
+function handleLibraryDragCancel(event) {
+
+  finishLibraryDrag(event, true);
+
+}
+
+
+/***********************************************
+ * 拖曳移動
+ ***********************************************/
+
+function handleLibraryDragMove(event) {
+
+  const drag = libraryDrag;
+
+  if (
+
+    !drag ||
+
+    event.pointerId !== drag.pointerId
+
+  ) return;
+
+  const distance = Math.hypot(
+
+    event.clientX - drag.startX,
+
+    event.clientY - drag.startY
+
+  );
+
+  if (!drag.started && distance >= 8) {
+
+    drag.started = true;
+
+    drag.ghost = createLibraryGhost(
+
+      drag.card,
+
+      drag.item
+
+    );
+
+    // 收起素材庫，但保留拖曳中的資料。
+
+    setOpen(false);
+
+  }
+
+  if (!drag.started) return;
+
+  event.preventDefault();
+
+  event.stopPropagation();
+
+  moveLibraryGhost(
+
+    drag.ghost,
+
+    event.clientX,
+
+    event.clientY
+
+  );
+
+}
+
+
+/***********************************************
+ * 綁定素材卡片
+ ***********************************************/
+
+function bindLibraryDrag(card, item) {
+
+  card.style.touchAction = "none";
+
+  card.style.userSelect = "none";
+
+  card.style.webkitUserSelect = "none";
+
+  card.style.cursor = "grab";
+
+  card.draggable = false;
+
+  card.addEventListener(
+
+    "dragstart",
+
+    function(event) {
+
+      event.preventDefault();
+
+    }
+
+  );
+
+  card.addEventListener(
+
+    "pointerdown",
+
+    function(event) {
+
+      if (
+
+        libraryImporting ||
+
+        libraryDrag ||
+
+        state.saving ||
+
+        !event.isPrimary ||
+
+        event.button !== 0
+
+      ) return;
+
+      event.stopPropagation();
+
+      libraryDrag = {
+
+        item: { ...item },
+
+        card,
+
+        pointerId: event.pointerId,
+
+        startX: event.clientX,
+
+        startY: event.clientY,
+
+        started: false,
+
+        ghost: null
+
+      };
+
+      window.addEventListener(
+
+        "pointermove",
+
+        handleLibraryDragMove,
+
+        { capture: true, passive: false }
+
+      );
+
+      window.addEventListener(
+
+        "pointerup",
+
+        handleLibraryDragEnd,
+
+        true
+
+      );
+
+      window.addEventListener(
+
+        "pointercancel",
+
+        handleLibraryDragCancel,
+
+        true
+
+      );
+
+    }
+
+  );
+
+  // 保留點擊加入，降低幼兒操作門檻。
+
+  card.addEventListener(
+
+    "click",
+
+    function(event) {
+
+      if (
+
+        Date.now() < suppressLibraryClickUntil ||
+
+        libraryImporting
+
+      ) return;
+
+      event.stopPropagation();
+
+      setOpen(false);
+
+      addLibraryItem(item, {
+
+        x: 0.5,
+
+        y: 0.55
+
+      });
+
+    }
+
+  );
+
+}
+
   function createCard(item) {
 
     const mode = state.mode;
@@ -917,25 +1533,11 @@
         }
       );
 
-    } else {
+   } else {
 
-      // 本階段只完成瀏覽與收藏。
-      // 尚未建立角色還原，不假裝已加入世界。
+  bindLibraryDrag(card, item);
 
-      card.addEventListener(
-        "click",
-        function() {
-
-          setStatus(
-            "已選擇「" +
-            item.name +
-            "」，加入世界功能尚未開放。"
-          );
-
-        }
-      );
-
-    }
+}
 
     return {
 
