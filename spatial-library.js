@@ -716,95 +716,163 @@ async function saveCharacter(
    * 09｜永久保存環境素材
    ***********************************************/
 
-  async function saveEnvironment(
+  
+/***********************************************
+ * 09｜永久保存環境素材
+ *
+ * STEP 04-D1-C
+ *
+ * 01 原始環境 PNG
+ * 02 環境名稱與描述
+ * 03 背景或獨立環境物件
+ * 04 原始圖片生成來源
+ * 05 尺寸與圖層資訊
+ * 06 想像接力來源
+ ***********************************************/
 
-    environmentId,
+async function saveEnvironment(
 
-    options = {}
+  environmentId,
 
-  ) {
+  options = {}
 
-    const id = String(environmentId);
+) {
 
-    return runSave(
+  const id = String(environmentId);
 
-      "environment:" + id,
+  return runSave(
 
-      async function() {
+    "environment:" + id,
 
-        const environment =
+    async function() {
 
-          window.MindspaceSpatialEnvironment;
+      const environment =
 
-        if (
+        window.MindspaceSpatialEnvironment;
 
-          !environment ||
+      if (
 
-          typeof environment.exportLibraryAsset
+        !environment ||
 
-            !== "function"
+        typeof environment.exportLibraryAsset
 
-        ) {
+          !== "function"
 
-          throw new Error("環境匯出接口尚未載入");
+      ) {
 
-        }
-
-        const asset =
-
-          await environment.exportLibraryAsset(id);
-
-        const name = clean(
-
-          options.name || asset.description,
-
-          CONFIG.MAX_NAME_LENGTH
-
-        );
-
-        if (!name) {
-
-          throw new Error("請輸入環境名稱");
-
-        }
-
-        const payload = {
-
-          name: name,
-
-          type: "environment",
-
-          description: clean(
-
-            asset.description,
-
-            CONFIG.MAX_DESCRIPTION_LENGTH
-
-          ),
-
-          image: asset.image
-
-        };
-
-        if (options.parentAssetId) {
-
-          payload.parentAssetId =
-
-            options.parentAssetId;
-
-        }
-
-        validateMetadata(payload);
-
-        const firebase = getFirebase();
-
-        return await firebase.saveAsset(payload);
+        throw new Error("環境匯出接口尚未載入");
 
       }
 
-    );
+      const asset =
 
-  }
+        await environment.exportLibraryAsset(id);
+
+      if (
+
+        !asset ||
+
+        !asset.image ||
+
+        !validProvenance(asset.provenance)
+
+      ) {
+
+        throw new Error("環境素材資料不完整");
+
+      }
+
+      if (
+
+        !["BACKGROUND", "LAYER"].includes(
+
+          asset.kind
+
+        )
+
+      ) {
+
+        throw new Error("環境素材類型不正確");
+
+      }
+
+      const name = clean(
+
+        options.name || asset.description,
+
+        CONFIG.MAX_NAME_LENGTH
+
+      );
+
+      if (!name) {
+
+        throw new Error("缺少環境名稱");
+
+      }
+
+      /*******************************************
+       * 完整環境素材
+       *******************************************/
+
+      const payload = {
+
+        name: name,
+
+        type: "environment",
+
+        description: clean(
+
+          asset.description,
+
+          CONFIG.MAX_DESCRIPTION_LENGTH
+
+        ),
+
+        image: asset.image,
+
+        imageProvenance: clone(
+
+          asset.provenance
+
+        ),
+
+        environmentKind: asset.kind,
+
+        environmentTransform: clone(
+
+          asset.environmentTransform || {}
+
+        )
+
+      };
+
+      /*******************************************
+       * 想像接力來源
+       *******************************************/
+
+      if (options.parentAssetId) {
+
+        payload.parentAssetId =
+
+          options.parentAssetId;
+
+      }
+
+      validateMetadata(payload);
+
+      /*******************************************
+       * Firebase 永久保存
+       *******************************************/
+
+      const firebase = getFirebase();
+
+      return await firebase.saveAsset(payload);
+
+    }
+
+  );
+
+}
 
 
   /***********************************************
