@@ -23,7 +23,7 @@
 
  const CONFIG = {
 
-  VERSION: "1.5.2",
+  VERSION: "1.5.3",
 
   MAX_CHARACTERS: 30,
 
@@ -584,7 +584,17 @@
       const item = {
 
         id: id,
+source: latest
+  ? latest.source || "SCAN"
+  : data.source || "SCAN",
 
+parentAssetId: latest
+  ? latest.parentAssetId || null
+  : data.parentAssetId || null,
+
+libraryName: latest
+  ? latest.libraryName || ""
+  : data.libraryName || "",
         scanId: data.scanId,
 
         identity: data.identity,
