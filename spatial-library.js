@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_NAME_LENGTH: 100,
 
@@ -418,148 +418,298 @@
 
   }
 
+/***********************************************
+ * STEP 04-D1-C｜角色視覺資料保存
+ ***********************************************/
 
-  /***********************************************
-   * 08｜永久保存數位角色
-   ***********************************************/
+function getCharacterTransform(character) {
 
-  async function saveCharacter(
+  const transform = {};
 
-    characterId,
+  if (Number.isFinite(character.scale)) {
 
-    options = {}
+    transform.scale = character.scale;
+
+  }
+
+  if (Number.isFinite(character.rotation)) {
+
+    transform.rotation = character.rotation;
+
+  }
+
+  if (Number.isFinite(character.imageWidth)) {
+
+    transform.imageWidth = character.imageWidth;
+
+  }
+
+  if (Number.isFinite(character.imageHeight)) {
+
+    transform.imageHeight = character.imageHeight;
+
+  }
+
+  if (Number.isFinite(character.imageAspect)) {
+
+    transform.imageAspect = character.imageAspect;
+
+  }
+
+  if (
+
+    character.imageCrop &&
+
+    typeof character.imageCrop === "object"
 
   ) {
 
-    const id = String(characterId);
+    transform.imageCrop = clone(
 
-    return runSave(
-
-      "character:" + id,
-
-      async function() {
-
-        const renderer =
-
-          window.MindspaceSpatialCharacter;
-
-        if (!renderer) {
-
-          throw new Error("角色模組尚未載入");
-
-        }
-
-        const character =
-
-          renderer.getCharacter(id, true);
-
-        if (
-
-          !character ||
-
-          !character.image ||
-
-          !validProvenance(character.provenance) ||
-
-          character.provenance.referenceImageUsed
-
-            !== true
-
-        ) {
-
-          throw new Error("找不到有效的數位角色");
-
-        }
-
-        const name = clean(
-
-          options.name,
-
-          CONFIG.MAX_NAME_LENGTH
-
-        );
-
-        if (!name) {
-
-          throw new Error("請輸入角色名稱");
-
-        }
-
-        const revision = character.revision;
-
-        const payload = {
-
-          name: name,
-
-          type: "character",
-
-          description: clean(
-
-            character.description,
-
-            CONFIG.MAX_DESCRIPTION_LENGTH
-
-          ),
-
-          image: character.image,
-
-          skills: getSkills(id, revision),
-
-          bodyMemory: getBodyMemory(id, revision)
-
-        };
-
-        const lifeProfile =
-
-          getLifeProfile(character);
-
-        if (lifeProfile) {
-
-          payload.lifeProfile = lifeProfile;
-
-        }
-
-        if (options.parentAssetId) {
-
-          payload.parentAssetId =
-
-            options.parentAssetId;
-
-        }
-
-        validateMetadata(payload);
-
-        // 確認擷取期間角色沒有換成其他版本。
-
-        const latest =
-
-          renderer.getCharacter(id);
-
-        if (
-
-          !latest ||
-
-          latest.revision !== revision
-
-        ) {
-
-          throw new Error(
-
-            "角色造型正在更新，請稍後再儲存"
-
-          );
-
-        }
-
-        const firebase = getFirebase();
-
-        return await firebase.saveAsset(payload);
-
-      }
+      character.imageCrop
 
     );
 
   }
+
+  const position = character.position;
+
+  if (position) {
+
+    if (
+
+      Number.isFinite(position.width) &&
+
+      position.width > 0
+
+    ) {
+
+      transform.width = position.width;
+
+    }
+
+    if (
+
+      Number.isFinite(position.height) &&
+
+      position.height > 0
+
+    ) {
+
+      transform.height = position.height;
+
+    }
+
+  }
+
+  return transform;
+
+}
+  /***********************************************
+   * 08｜永久保存數位角色
+   ***********************************************/
+
+ 
+/***********************************************
+ * 08｜永久保存數位角色
+ *
+ * STEP 04-D1-C
+ *
+ * 01 原始角色圖片
+ * 02 語音命名
+ * 03 創作描述
+ * 04 技能記憶
+ * 05 身體部位記憶
+ * 06 生命特性
+ * 07 圖片生成來源
+ * 08 角色版本
+ * 09 尺寸、旋轉與裁切
+ * 10 想像接力來源
+ ***********************************************/
+
+async function saveCharacter(
+
+  characterId,
+
+  options = {}
+
+) {
+
+  const id = String(characterId);
+
+  return runSave(
+
+    "character:" + id,
+
+    async function() {
+
+      const renderer =
+
+        window.MindspaceSpatialCharacter;
+
+      if (!renderer) {
+
+        throw new Error("角色模組尚未載入");
+
+      }
+
+      const character =
+
+        renderer.getCharacter(id, true);
+
+      if (
+
+        !character ||
+
+        !character.image ||
+
+        !validProvenance(character.provenance) ||
+
+        character.provenance.referenceImageUsed
+
+          !== true
+
+      ) {
+
+        throw new Error("找不到有效的數位角色");
+
+      }
+
+      const name = clean(
+
+        options.name,
+
+        CONFIG.MAX_NAME_LENGTH
+
+      );
+
+      if (!name) {
+
+        throw new Error("請先使用語音為角色命名");
+
+      }
+
+      const revision = character.revision;
+
+      if (
+
+        !Number.isSafeInteger(revision) ||
+
+        revision < 1
+
+      ) {
+
+        throw new Error("角色版本資料不正確");
+
+      }
+
+      /*******************************************
+       * 完整素材資料
+       *******************************************/
+
+      const payload = {
+
+        name: name,
+
+        type: "character",
+
+        description: clean(
+
+          character.description,
+
+          CONFIG.MAX_DESCRIPTION_LENGTH
+
+        ),
+
+        image: character.image,
+
+        skills: getSkills(id, revision),
+
+        bodyMemory: getBodyMemory(id, revision),
+
+        imageProvenance: clone(
+
+          character.provenance
+
+        ),
+
+        characterRevision: revision,
+
+        characterTransform:
+
+          getCharacterTransform(character)
+
+      };
+
+      /*******************************************
+       * 生命特性
+       *******************************************/
+
+      const lifeProfile =
+
+        getLifeProfile(character);
+
+      if (lifeProfile) {
+
+        payload.lifeProfile = lifeProfile;
+
+      }
+
+      /*******************************************
+       * 想像接力來源
+       *******************************************/
+
+      if (options.parentAssetId) {
+
+        payload.parentAssetId =
+
+          options.parentAssetId;
+
+      }
+
+      /*******************************************
+       * 確認資料容量
+       *******************************************/
+
+      validateMetadata(payload);
+
+      /*******************************************
+       * 確認角色版本未被替換
+       *******************************************/
+
+      const latest =
+
+        renderer.getCharacter(id);
+
+      if (
+
+        !latest ||
+
+        latest.revision !== revision
+
+      ) {
+
+        throw new Error(
+
+          "角色造型正在更新，請稍後再儲存"
+
+        );
+
+      }
+
+      /*******************************************
+       * Firebase 永久保存
+       *******************************************/
+
+      const firebase = getFirebase();
+
+      return await firebase.saveAsset(payload);
+
+    }
+
+  );
+
+}
 
 
   /***********************************************
