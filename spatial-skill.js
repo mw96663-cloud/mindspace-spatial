@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.3.0",
+    VERSION: "1.3.1",
 
     MAX_ACTIVE: 24,
 
@@ -1575,138 +1575,124 @@ const transform =
    * 11｜BEAM 能量光束
    ***********************************************/
 
-  function drawBeam(
+ function drawBeam(ctx, effect, origin, t, seed) {
 
-    ctx, effect, origin, t, seed
+  const angle = directionOf(effect, seed);
 
-  ) {
+  const length =
+    origin.base * effect.size * 2;
 
-    const angle = directionOf(effect, seed);
+  /***********************************************
+   * FIX06-A｜眼睛雷射精緻化
+   ***********************************************/
 
-    const length =
+  const part = String(effect.part || "").trim();
 
-      origin.base * effect.size * 2;
+  const isEyeBeam =
+    /眼|瞳|eye|pupil/i.test(part);
 
-    const width = Math.max(
+  const originalWidth = Math.max(
+    3,
+    origin.base * 0.07 * effect.size
+  );
 
-      3,
+  // 眼睛雷射縮小至原本寬度的 35%。
+  // 其他部位維持原本效果。
 
-      origin.base * 0.07 *
+  const width = isEyeBeam
+    ? Math.max(1, originalWidth * 0.35)
+    : originalWidth;
 
-      effect.size
+  const glowWidth = isEyeBeam
+    ? width * 5.14
+    : width * 4;
 
+  const pulse =
+    0.8 + Math.sin(t * 20) * 0.2;
+
+  const endX =
+    origin.x + Math.cos(angle) * length;
+
+  const endY =
+    origin.y + Math.sin(angle) * length;
+
+  ctx.save();
+
+  try {
+
+    ctx.lineCap = "round";
+
+    const gradient = ctx.createLinearGradient(
+      origin.x,
+      origin.y,
+      endX,
+      endY
     );
 
-    const pulse =
+    effect.colors.forEach(function(color, index) {
 
-      0.8 + Math.sin(t * 20) * 0.2;
-
-    const endX =
-
-      origin.x + Math.cos(angle) * length;
-
-    const endY =
-
-      origin.y + Math.sin(angle) * length;
-
-    ctx.save();
-
-    try {
-
-      ctx.lineCap = "round";
-
-      const gradient =
-
-        ctx.createLinearGradient(
-
-          origin.x,
-
-          origin.y,
-
-          endX,
-
-          endY
-
-        );
-
-      effect.colors.forEach(
-
-        function(color, index) {
-
-          gradient.addColorStop(
-
-            effect.colors.length === 1
-
-              ? 0
-
-              : index /
-
-                (effect.colors.length - 1),
-
-            color
-
-          );
-
-        }
-
+      gradient.addColorStop(
+        effect.colors.length === 1
+          ? 0
+          : index / (effect.colors.length - 1),
+        color
       );
 
-      ctx.strokeStyle = gradient;
+    });
 
-      ctx.globalAlpha *=
+    // 第一層：柔和外圍光暈
 
-        effect.intensity * pulse * 0.18;
+    ctx.strokeStyle = gradient;
 
-      ctx.lineWidth = width * 4;
+    ctx.globalAlpha *=
+      effect.intensity * pulse * 0.18;
 
-      ctx.beginPath();
+    ctx.lineWidth = glowWidth;
 
-      ctx.moveTo(origin.x, origin.y);
+    ctx.beginPath();
 
-      ctx.lineTo(endX, endY);
+    ctx.moveTo(origin.x, origin.y);
 
-      ctx.stroke();
+    ctx.lineTo(endX, endY);
 
-      ctx.globalAlpha =
+    ctx.stroke();
 
-        effect.intensity * pulse;
+    // 第二層：主要彩色光束
 
-      ctx.lineWidth = width;
+    ctx.globalAlpha =
+      effect.intensity * pulse;
 
-      ctx.stroke();
+    ctx.lineWidth = width;
 
-      ctx.strokeStyle = "#FFFFFF";
+    ctx.stroke();
 
-      ctx.lineWidth = width * 0.22;
+    // 第三層：細緻白色能量核心
 
-      ctx.stroke();
+    ctx.strokeStyle = "#FFFFFF";
 
-      drawShape(
+    ctx.lineWidth = width * 0.22;
 
-        ctx,
+    ctx.stroke();
 
-        "SPARK",
+    // 光束末端能量火花
 
-        endX,
+    drawShape(
+      ctx,
+      "SPARK",
+      endX,
+      endY,
+      width * 1.5,
+      effect.colors[0],
+      pulse
+    );
 
-        endY,
+  } finally {
 
-        width * 1.5,
-
-        effect.colors[0],
-
-        pulse
-
-      );
-
-    } finally {
-
-      ctx.restore();
-
-    }
+    ctx.restore();
 
   }
 
+}
   /***********************************************
    * 12｜TRAIL 彩色動態軌跡
    ***********************************************/
