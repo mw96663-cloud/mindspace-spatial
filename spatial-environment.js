@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.2",
+    VERSION: "1.2.3",
 
     MAX_LAYERS: 30,
 
@@ -1943,7 +1943,83 @@ worldPreserved: true,
 
   }
 
+/***********************************************
+ * STEP 04-D1-C｜環境視覺資料保存
+ ***********************************************/
 
+function getLibraryEnvironmentTransform(
+
+  item,
+
+  kind
+
+) {
+
+  const transform = {};
+
+  if (kind === "LAYER") {
+
+    if (
+
+      Number.isFinite(item.width) &&
+
+      item.width > 0
+
+    ) {
+
+      transform.width = item.width;
+
+    }
+
+    if (Number.isFinite(item.depth)) {
+
+      transform.depth = item.depth;
+
+    }
+
+  }
+
+  const source = item.image;
+
+  if (source) {
+
+    const width =
+
+      source.naturalWidth || source.width;
+
+    const height =
+
+      source.naturalHeight || source.height;
+
+    if (
+
+      Number.isFinite(width) &&
+
+      width > 0
+
+    ) {
+
+      transform.imageWidth = width;
+
+    }
+
+    if (
+
+      Number.isFinite(height) &&
+
+      height > 0
+
+    ) {
+
+      transform.imageHeight = height;
+
+    }
+
+  }
+
+  return transform;
+
+}
   async function exportLibraryAsset(id) {
 
     const assetId = String(id);
@@ -2079,24 +2155,43 @@ worldPreserved: true,
 
     );
 
-    const metadata = {
+   const metadata = {
 
-      id: assetId,
+  id: assetId,
 
-      kind: kind,
+  kind: kind,
 
-      description: item.description || "",
+  description: item.description || "",
 
-      revision: item.revision || 1,
+  revision: item.revision || 1,
 
-      provenance: JSON.parse(
+  provenance: JSON.parse(
 
-        JSON.stringify(provenance)
+    JSON.stringify(provenance)
 
-      )
+  ),
 
-    };
+  environmentTransform:
 
+    getLibraryEnvironmentTransform(
+
+      item,
+
+      kind
+
+    )
+
+};
+
+// 記錄實際匯出的 PNG 尺寸。
+
+metadata.environmentTransform.imageWidth =
+
+  canvas.width;
+
+metadata.environmentTransform.imageHeight =
+
+  canvas.height;
     try {
 
       const blob = await new Promise(
