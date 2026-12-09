@@ -1899,7 +1899,7 @@ setStatus(
 
 <!-- 02｜世界環境 -->
 <script src="./spatial-environment-layout.js?v=1.1.0"></script>
-<script src="./spatial-environment.js?v=1.2.1"></script>
+<script src="./spatial-environment.js?v=1.2.2"></script>
 
 <!-- 03｜AI 陪玩與語音 -->
 <script src="./spatial-companion.js?v=1.13.1"></script>
@@ -1964,7 +1964,7 @@ setStatus(
   type="module"
   src="./spatial-firebase.js?v=1.0.0">
 </script>
-
+<script src="./spatial-library.js?v=1.0.0"></script>
 
 <!-- =========================================
      STEP 04-B1 Firebase 暫時測試面板
@@ -2298,6 +2298,483 @@ setStatus(
     }
 
   );
+
+})();
+
+</script>
+
+<!-- =========================================
+     STEP 04-B2
+     實際作品儲存測試
+========================================= -->
+
+<script>
+
+(function () {
+
+  "use strict";
+
+  if (
+
+    document.getElementById(
+
+      "spatial-library-test"
+
+    )
+
+  ) return;
+
+
+  const panel = document.createElement("div");
+
+  panel.id = "spatial-library-test";
+
+  Object.assign(panel.style, {
+
+    position: "fixed",
+
+    right: "16px",
+
+    top: "70px",
+
+    width: "280px",
+
+    maxWidth: "85vw",
+
+    maxHeight: "65vh",
+
+    overflowY: "auto",
+
+    padding: "14px",
+
+    borderRadius: "14px",
+
+    background: "rgba(20,25,35,0.95)",
+
+    color: "white",
+
+    fontFamily: "Arial,sans-serif",
+
+    fontSize: "13px",
+
+    zIndex: "99999"
+
+  });
+
+
+  panel.innerHTML = `
+
+    <div style="
+
+      font-size:15px;
+
+      font-weight:bold;
+
+      margin-bottom:10px;
+
+    ">
+
+      實際作品永久保存
+
+    </div>
+
+    <button id="sl-refresh"
+
+      style="width:100%;padding:8px;">
+
+      重新取得目前作品
+
+    </button>
+
+    <div style="margin-top:10px;">
+
+      選擇素材類型
+
+    </div>
+
+    <select id="sl-type"
+
+      style="width:100%;padding:8px;">
+
+      <option value="character">角色</option>
+
+      <option value="environment">環境</option>
+
+    </select>
+
+    <div style="margin-top:10px;">
+
+      選擇目前世界中的作品
+
+    </div>
+
+    <select id="sl-asset"
+
+      style="width:100%;padding:8px;">
+
+    </select>
+
+    <div style="margin-top:10px;">
+
+      素材名稱
+
+    </div>
+
+    <input id="sl-name"
+
+      type="text"
+
+      maxlength="100"
+
+      placeholder="輸入作品名稱"
+
+      style="
+
+        box-sizing:border-box;
+
+        width:100%;
+
+        padding:8px;
+
+      ">
+
+    <button id="sl-save"
+
+      style="
+
+        width:100%;
+
+        margin-top:12px;
+
+        padding:10px;
+
+        background:#279b68;
+
+        color:white;
+
+        border:0;
+
+        border-radius:8px;
+
+      ">
+
+      儲存至雲端素材庫
+
+    </button>
+
+    <div id="sl-result"
+
+      style="
+
+        margin-top:10px;
+
+        white-space:pre-wrap;
+
+        overflow-wrap:anywhere;
+
+        line-height:1.5;
+
+      ">
+
+      等待選擇作品
+
+    </div>
+
+  `;
+
+
+  document.body.appendChild(panel);
+
+
+  const type = panel.querySelector("#sl-type");
+
+  const asset = panel.querySelector("#sl-asset");
+
+  const name = panel.querySelector("#sl-name");
+
+  const refresh = panel.querySelector("#sl-refresh");
+
+  const save = panel.querySelector("#sl-save");
+
+  const result = panel.querySelector("#sl-result");
+
+  let currentItems = [];
+
+
+  function getLibrary() {
+
+    const library =
+
+      window.MindspaceSpatialLibrary;
+
+    if (!library) {
+
+      throw new Error("素材庫模組尚未載入");
+
+    }
+
+    return library;
+
+  }
+
+
+  function refreshItems() {
+
+    try {
+
+      const library = getLibrary();
+
+      currentItems =
+
+        type.value === "character"
+
+          ? library.getAvailableCharacters()
+
+          : library.getAvailableEnvironments();
+
+      asset.replaceChildren();
+
+      currentItems.forEach(function(item, index) {
+
+        const option =
+
+          document.createElement("option");
+
+        option.value = item.id;
+
+        const prefix =
+
+          type.value === "character"
+
+            ? "角色"
+
+            : item.kind === "BACKGROUND"
+
+              ? "背景"
+
+              : "環境物件";
+
+        option.textContent =
+
+          prefix + " " + (index + 1)
+
+          + "｜"
+
+          + (item.description || item.id)
+
+            .slice(0, 40);
+
+        asset.appendChild(option);
+
+      });
+
+      save.disabled = currentItems.length === 0;
+
+      result.textContent =
+
+        "目前可儲存作品：" + currentItems.length;
+
+    } catch (error) {
+
+      result.textContent =
+
+        "❌ " + error.message;
+
+    }
+
+  }
+
+
+  refresh.addEventListener(
+
+    "click",
+
+    refreshItems
+
+  );
+
+
+  type.addEventListener(
+
+    "change",
+
+    function() {
+
+      name.value = "";
+
+      refreshItems();
+
+    }
+
+  );
+
+
+  save.addEventListener(
+
+    "click",
+
+    async function() {
+
+      const id = asset.value;
+
+      const assetName = name.value.trim();
+
+      const assetType = type.value;
+
+      if (!id || !assetName) {
+
+        result.textContent =
+
+          "請選擇作品並輸入名稱";
+
+        return;
+
+      }
+
+      save.disabled = true;
+
+      refresh.disabled = true;
+
+      type.disabled = true;
+
+      asset.disabled = true;
+
+      name.disabled = true;
+
+      result.textContent =
+
+        "正在永久保存作品...";
+
+      try {
+
+        const library = getLibrary();
+
+        const saved =
+
+          assetType === "character"
+
+            ? await library.saveCharacter(
+
+                id,
+
+                { name: assetName }
+
+              )
+
+            : await library.saveEnvironment(
+
+                id,
+
+                { name: assetName }
+
+              );
+
+        const restored =
+
+          await library.getAsset(saved.id);
+
+        if (!restored) {
+
+          throw new Error(
+
+            "素材已提交，但無法確認雲端讀取"
+
+          );
+
+        }
+
+        result.textContent =
+
+          "✅ 作品永久保存成功\n"
+
+          + "名稱：" + restored.name + "\n"
+
+          + "類型：" + restored.type + "\n"
+
+          + "技能數量："
+
+          + (restored.skills || []).length
+
+          + "\n"
+
+          + "身體部位記憶："
+
+          + (restored.bodyMemory || []).length
+
+          + "\n"
+
+          + "生命特性："
+
+          + (restored.lifeProfile ? "已保存" : "無")
+
+          + "\n"
+
+          + "素材 ID："
+
+          + restored.id;
+
+        const preview = new Image();
+
+        preview.style.width = "100%";
+
+        preview.style.maxHeight = "120px";
+
+        preview.style.objectFit = "contain";
+
+        preview.style.marginTop = "8px";
+
+        preview.onload = function() {
+
+          result.appendChild(preview);
+
+        };
+
+        preview.onerror = function() {
+
+          result.appendChild(
+
+            document.createTextNode(
+
+              "\n⚠️ 雲端預覽載入失敗"
+
+            )
+
+          );
+
+        };
+
+        preview.src = restored.imageURL;
+
+      } catch (error) {
+
+        result.textContent =
+
+          "❌ 儲存未完整確認\n"
+
+          + (error.code || "") + "\n"
+
+          + error.message;
+
+      } finally {
+
+        save.disabled = false;
+
+        refresh.disabled = false;
+
+        type.disabled = false;
+
+        asset.disabled = false;
+
+        name.disabled = false;
+
+      }
+
+    }
+
+  );
+
+
+  refreshItems();
 
 })();
 
