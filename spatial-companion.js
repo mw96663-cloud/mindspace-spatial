@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.13.1",
+    VERSION: "1.14.0",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -374,11 +374,26 @@ function resolveNamedCharacter(text) {
 
   // 有多個相符角色時，不擅自猜測。
 
-  if (matches.length > 1) {
+ if (matches.length > 1) {
 
-    return "AMBIGUOUS";
+  const selected = matches.find(function(role) {
+
+    return role.characterId ===
+      selectedDigitalCharacterId;
+
+  });
+
+  if (selected) {
+
+    return selectDigitalCharacter(
+      selected.characterId
+    );
 
   }
+
+  return "AMBIGUOUS";
+
+}
 
   const role = matches[0];
 
@@ -1008,6 +1023,83 @@ if (
 
     return role;
   }
+
+/***********************************************
+ * LIBRARY｜AI 姊姊認識素材角色
+ ***********************************************/
+
+function registerLibraryRole(characterId) {
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  const character = renderer
+    ? renderer.getCharacter(characterId)
+    : null;
+
+  if (
+    !character ||
+    character.source !== "LIBRARY"
+  ) {
+    return false;
+  }
+
+  const id = String(character.roleId || character.id);
+
+  const role = registerRole(id, {
+
+    name: character.libraryName || "",
+
+    kind: "CHARACTER",
+
+    description: character.description || ""
+
+  });
+
+  role.characterId = character.id;
+
+  role.creationId = character.creationId;
+
+  role.source = "LIBRARY";
+
+  role.parentAssetId = character.parentAssetId;
+
+  role.progress.identity = true;
+
+  role.progress.appearance = true;
+
+  role.progress.name = Boolean(role.name);
+
+  const skillMemory =
+    window.MindspaceSpatialSkillMemory;
+
+  const skills = skillMemory
+    ? skillMemory.getSkills(character.id)
+    : [];
+
+  role.progress.ability = skills.length > 0;
+
+  if (!state.busy && !state.guiding) {
+
+    selectDigitalCharacter(character.id);
+
+  }
+
+  emit("mindspace:companion-library-role-ready", {
+
+    roleId: role.id,
+
+    characterId: character.id,
+
+    name: role.name,
+
+    parentAssetId: role.parentAssetId
+
+  });
+
+  return clone(role);
+
+}
 
   function selectRole(trackId) {
 
@@ -5418,7 +5510,7 @@ function clearActiveRole() {
  ***********************************************/
 
 window.MindspaceSpatialCompanion = {
-
+registerLibraryRole,
   version: CONFIG.VERSION,
 
   start: start,
