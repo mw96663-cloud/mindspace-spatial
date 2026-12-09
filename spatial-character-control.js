@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.3.0",
+    VERSION: "1.3.1",
 
     MIN_CONFIDENCE: 0.30,
 
@@ -36,6 +36,7 @@
     SIZE_SMOOTHING: 100,
 
     DRAG_THRESHOLD: 5,
+    REMOVE_EDGE: 0.05,
 
     MIN_SIZE: 0.005,
 
@@ -1346,6 +1347,96 @@ function hitTest(point) {
    * 15｜拖曳角色
    ***********************************************/
 
+/***********************************************
+ * EDGE REMOVE｜邊緣感應
+ ***********************************************/
+
+function getEdgeDistance(point) {
+
+  if (!point) return Infinity;
+
+  return Math.min(
+
+    point.normalizedX,
+
+    point.normalizedY,
+
+    1 - point.normalizedX,
+
+    1 - point.normalizedY
+
+  );
+
+}
+
+function isRemoveEdge(point) {
+
+  return getEdgeDistance(point) <=
+    CONFIG.REMOVE_EDGE;
+
+}
+
+function updateEdgePreview(point) {
+
+  if (!drag || !drag.moved) return;
+
+  const module = getCharacterModule();
+
+  const distance = getEdgeDistance(point);
+
+  const amount = clamp(
+
+    1 - distance / CONFIG.REMOVE_EDGE,
+
+    0,
+
+    1
+
+  );
+
+  module?.setEdgePreview(
+
+    drag.characterId,
+
+    amount
+
+  );
+
+  if (outputCanvas) {
+
+    outputCanvas.style.outline =
+      isRemoveEdge(point)
+
+        ? "5px solid rgba(255, 110, 110, 0.65)"
+
+        : "";
+
+    outputCanvas.style.outlineOffset = "-5px";
+
+  }
+
+}
+
+function clearEdgePreview(characterId) {
+
+  getCharacterModule()?.setEdgePreview(
+
+    characterId,
+
+    0
+
+  );
+
+  if (outputCanvas) {
+
+    outputCanvas.style.outline = "";
+
+    outputCanvas.style.outlineOffset = "";
+
+  }
+
+}
+
   function onPointerMove(event) {
 
     if (!drag) {
@@ -1480,9 +1571,11 @@ function hitTest(point) {
 
     );
 
-    outputCanvas.style.cursor = "grabbing";
+   updateEdgePreview(point);
 
-    event.preventDefault();
+outputCanvas.style.cursor = "grabbing";
+
+event.preventDefault();
 
   }
 
@@ -1490,83 +1583,133 @@ function hitTest(point) {
    * 16｜完成拖曳
    ***********************************************/
 
-  function finishDrag() {
+ 
+/***********************************************
+ * 16｜完成拖曳與邊緣移除
+ ***********************************************/
 
-    if (!drag) return;
+function finishDrag(remove = false) {
 
-    const current = drag;
+  if (!drag) return;
 
-    drag = null;
+  const current = drag;
 
-    if (outputCanvas) {
+  drag = null;
 
-      try {
+  const module = getCharacterModule();
 
-        if (
+  clearEdgePreview(current.characterId);
 
-          outputCanvas.hasPointerCapture(
+  if (outputCanvas) {
 
-            current.pointerId
+    try {
 
-          )
+      if (
 
-        ) {
+        outputCanvas.hasPointerCapture(
+          current.pointerId
+        )
 
-          outputCanvas.releasePointerCapture(
+      ) {
 
-            current.pointerId
-
-          );
-
-        }
-
-      } catch (error) {
-
-        console.warn(error.message);
+        outputCanvas.releasePointerCapture(
+          current.pointerId
+        );
 
       }
 
-      outputCanvas.style.cursor = "default";
+    } catch (error) {
+
+      console.warn(error.message);
 
     }
 
-    if (current.moved) {
+    outputCanvas.style.cursor = "default";
 
-      const character =
+  }
 
-        getCharacterModule()?.getCharacter(
+  if (current.moved && remove) {
 
-          current.characterId
+    const removed = module?.removeCharacter(
+      current.characterId
+    );
 
-        );
+    if (removed) {
 
-      setAction("DRAG_COMPLETED", {
+      states.delete(current.characterId);
+
+      if (selectedId === current.characterId) {
+
+        selectedId = null;
+
+      }
+
+      setAction("REMOVED", {
 
         characterId: current.characterId,
 
-        position: character?.position || null
+        reason: "SCREEN_EDGE"
 
       });
 
-    }
-
-  }
-
-  function onPointerUp(event) {
-
-    if (
-
-      drag &&
-
-      drag.pointerId === event.pointerId
-
-    ) {
-
-      finishDrag();
+      return;
 
     }
 
   }
+
+  if (current.moved) {
+
+    const character = module?.getCharacter(
+
+      current.characterId
+
+    );
+
+    setAction("DRAG_COMPLETED", {
+
+      characterId: current.characterId,
+
+      position: character?.position || null
+
+    });
+
+  }
+
+}
+
+function onPointerUp(event) {
+
+  if (
+
+    !drag ||
+
+    drag.pointerId !== event.pointerId
+
+  ) {
+
+    return;
+
+  }
+
+  const point = getCanvasPoint(event);
+
+  const shouldRemove = Boolean(
+
+    event.type === "pointerup" &&
+
+    drag.moved &&
+
+    point &&
+
+    isRemoveEdge(point)
+
+  );
+
+  finishDrag(shouldRemove);
+
+}
+
 
   /***********************************************
    * 17｜雙擊解除綁定
