@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.5.1",
+    VERSION: "1.6.0",
 
     MAX_QUEUE: 15,
 
@@ -471,6 +471,11 @@
     const output = {
 
       id: item.id,
+      source: item.source || "SCAN",
+
+parentAssetId: item.parentAssetId || null,
+
+libraryName: item.libraryName || "",
 
       scanId: item.scanId,
 
@@ -683,11 +688,24 @@ if (
 
     assertActive(job);
 
-    const now = Date.now();
+    
+const now = Date.now();
 
-    const item = {
+const item = {
 
-      id: previous
+  source: previous
+    ? previous.source || "SCAN"
+    : "SCAN",
+
+  parentAssetId: previous
+    ? previous.parentAssetId || null
+    : null,
+
+  libraryName: previous
+    ? previous.libraryName || ""
+    : "",
+
+  id: previous
 
         ? previous.id
 
@@ -1147,6 +1165,102 @@ async function updateLifeProfile(character, job) {
    * 11｜接收兒童創作需求
    ***********************************************/
 
+/***********************************************
+ * LIBRARY｜註冊已還原的數位角色
+ ***********************************************/
+
+function registerLibraryCharacter(characterId) {
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  const character = renderer
+    ? renderer.getCharacter(characterId, true)
+    : null;
+
+  if (
+    !character ||
+    character.source !== "LIBRARY" ||
+    !character.image ||
+    !character.parentAssetId
+  ) {
+    throw new Error("找不到有效的素材角色");
+  }
+
+  const id = String(character.id);
+
+  if (characters.has(id)) {
+    return serialize(characters.get(id));
+  }
+
+  if (characters.size >= CONFIG.MAX_CHARACTERS) {
+    throw new Error("角色數量已達上限");
+  }
+
+  const item = {
+
+    id: id,
+
+    // 素材實例的數位識別碼，
+    // 並非攝影機掃描紀錄。
+
+    scanId: id,
+
+    identity: id,
+
+    creationId: id,
+
+    roleId: character.roleId || id,
+
+    trackId: null,
+
+    trackBornAt: null,
+
+    cameraSession: null,
+
+    source: "LIBRARY",
+
+    parentAssetId: character.parentAssetId,
+
+    libraryName: character.libraryName || "",
+
+    position: {
+      ...character.position
+    },
+
+    description: character.description || "",
+
+    lifeProfile: character.lifeProfile
+      ? JSON.parse(
+          JSON.stringify(character.lifeProfile)
+        )
+      : null,
+
+    revision: character.revision,
+
+    image: character.image,
+
+    imageInfo: {
+      width: character.imageWidth,
+      height: character.imageHeight
+    },
+
+    provenance: {
+      ...character.provenance
+    },
+
+    createdAt: character.createdAt,
+
+    updatedAt: Date.now()
+
+  };
+
+  characters.set(id, item);
+
+  return serialize(item);
+
+}
+
  function enqueue(request = {}) {
 
   if (!authorized()) {
@@ -1589,6 +1703,7 @@ roleId: previous.roleId,
    ***********************************************/
 
   window.MindspaceSpatialCharacterAI = {
+    registerLibraryCharacter,
 
     version: CONFIG.VERSION,
 
@@ -1604,6 +1719,7 @@ roleId: previous.roleId,
 
     getStatus
 
+    
   };
 
   console.log(
