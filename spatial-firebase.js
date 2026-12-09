@@ -53,7 +53,7 @@ import {
 
 const CONFIG = Object.freeze({
 
-  VERSION: "1.0.0",
+  VERSION: "1.1.0",
 
   APP_NAME: "MindspaceSpatial",
 
@@ -423,6 +423,17 @@ async function normalizePNG(input) {
 
 /*************************************************
  * 09｜素材資料驗證
+ *
+ * V1.1.0
+ * STEP 04-D1-B
+ *
+ * 01 保留原本素材格式
+ * 02 保存歷史圖片生成來源
+ * 03 保存角色版本
+ * 04 保存角色尺寸與旋轉
+ * 05 區分背景與環境物件
+ * 06 保存環境圖層資訊
+ * 07 保留想像接力來源
  *************************************************/
 
 function normalizeMetadata(input) {
@@ -461,13 +472,140 @@ function normalizeMetadata(input) {
 
   };
 
+
+  /***********************************************
+   * 01｜共用資料格式工具
+   ***********************************************/
+
+  function isMap(value) {
+
+    return Boolean(
+
+      value &&
+
+      typeof value === "object" &&
+
+      !Array.isArray(value) &&
+
+      (
+
+        Object.getPrototypeOf(value) === Object.prototype ||
+
+        Object.getPrototypeOf(value) === null
+
+      )
+
+    );
+
+  }
+
+  function validateJSON(value, depth = 0) {
+
+    if (depth > 10) {
+
+      throw new Error("素材資料結構過深");
+
+    }
+
+    if (
+
+      value === null ||
+
+      typeof value === "boolean" ||
+
+      typeof value === "string"
+
+    ) {
+
+      return;
+
+    }
+
+    if (typeof value === "number") {
+
+      if (!Number.isFinite(value)) {
+
+        throw new Error("素材包含無效數值");
+
+      }
+
+      return;
+
+    }
+
+    if (Array.isArray(value)) {
+
+      value.forEach(function(item) {
+
+        if (Array.isArray(item)) {
+
+          throw new Error("素材不支援直接巢狀陣列");
+
+        }
+
+        validateJSON(item, depth + 1);
+
+      });
+
+      return;
+
+    }
+
+    if (isMap(value)) {
+
+      Object.values(value).forEach(function(item) {
+
+        validateJSON(item, depth + 1);
+
+      });
+
+      return;
+
+    }
+
+    throw new Error("素材包含不支援的資料格式");
+
+  }
+
+  function cloneMap(value, label, maxKeys) {
+
+    if (!isMap(value)) {
+
+      throw new Error(label + "格式不正確");
+
+    }
+
+    if (Object.keys(value).length > maxKeys) {
+
+      throw new Error(label + "欄位數量超過上限");
+
+    }
+
+    validateJSON(value);
+
+    return JSON.parse(JSON.stringify(value));
+
+  }
+
+
+  /***********************************************
+   * 02｜作品描述
+   ***********************************************/
+
   if (typeof input.description === "string") {
 
     data.description = input.description.slice(0, 2000);
 
   }
 
+
+  /***********************************************
+   * 03｜角色原有記憶
+   ***********************************************/
+
   if (type === "character") {
+
+    // 技能記憶
 
     if (Array.isArray(input.skills)) {
 
@@ -477,9 +615,17 @@ function normalizeMetadata(input) {
 
       }
 
-      data.skills = input.skills;
+      validateJSON(input.skills);
+
+      data.skills = JSON.parse(
+
+        JSON.stringify(input.skills)
+
+      );
 
     }
+
+    // 身體部位記憶
 
     if (Array.isArray(input.bodyMemory)) {
 
@@ -489,31 +635,244 @@ function normalizeMetadata(input) {
 
       }
 
-      data.bodyMemory = input.bodyMemory;
+      validateJSON(input.bodyMemory);
+
+      data.bodyMemory = JSON.parse(
+
+        JSON.stringify(input.bodyMemory)
+
+      );
+
+    }
+
+    // 生命特性
+
+    if (
+
+      input.lifeProfile &&
+
+      typeof input.lifeProfile === "object" &&
+
+      !Array.isArray(input.lifeProfile)
+
+    ) {
+
+      data.lifeProfile = cloneMap(
+
+        input.lifeProfile,
+
+        "生命特性資料",
+
+        30
+
+      );
+
+    }
+
+  }
+
+
+  /***********************************************
+   * 04｜歷史圖片生成來源
+   *
+   * 只保存原始紀錄。
+   * 不產生假的 OpenAI Request ID。
+   * 不代表本次收藏重新呼叫 OpenAI。
+   ***********************************************/
+
+  if (input.imageProvenance !== undefined) {
+
+    const provenance = cloneMap(
+
+      input.imageProvenance,
+
+      "圖片生成來源",
+
+      30
+
+    );
+
+    if (
+
+      provenance.provider !== "OpenAI" ||
+
+      provenance.verified !== true ||
+
+      typeof provenance.requestId !== "string" ||
+
+      !provenance.requestId.trim() ||
+
+      provenance.requestId.length > 256 ||
+
+      typeof provenance.responseId !== "string" ||
+
+      !provenance.responseId.trim() ||
+
+      provenance.responseId.length > 256
+
+    ) {
+
+      throw new Error("圖片生成來源紀錄不完整");
+
+    }
+
+    data.imageProvenance = provenance;
+
+  }
+
+
+  /***********************************************
+   * 05｜角色版本
+   ***********************************************/
+
+  if (input.characterRevision !== undefined) {
+
+    if (type !== "character") {
+
+      throw new Error("環境素材不能包含角色版本");
+
+    }
+
+    const revision = input.characterRevision;
+
+    if (
+
+      !Number.isSafeInteger(revision) ||
+
+      revision < 1
+
+    ) {
+
+      throw new Error("角色版本格式不正確");
+
+    }
+
+    data.characterRevision = revision;
+
+  }
+
+
+  /***********************************************
+   * 06｜角色尺寸與旋轉
+   ***********************************************/
+
+  if (input.characterTransform !== undefined) {
+
+    if (type !== "character") {
+
+      throw new Error("環境素材不能包含角色尺寸");
+
+    }
+
+    const transform = cloneMap(
+
+      input.characterTransform,
+
+      "角色尺寸資料",
+
+      20
+
+    );
+
+    if (
+
+      transform.scale !== undefined &&
+
+      (
+
+        typeof transform.scale !== "number" ||
+
+        transform.scale < 0.2 ||
+
+        transform.scale > 4
+
+      )
+
+    ) {
+
+      throw new Error("角色縮放比例超出範圍");
 
     }
 
     if (
 
-      input.lifeProfile
+      transform.rotation !== undefined &&
 
-      && typeof input.lifeProfile === "object"
-
-      && !Array.isArray(input.lifeProfile)
+      !Number.isFinite(transform.rotation)
 
     ) {
 
-      if (Object.keys(input.lifeProfile).length > 30) {
-
-        throw new Error("生命特性資料超過上限");
-
-      }
-
-      data.lifeProfile = input.lifeProfile;
+      throw new Error("角色旋轉角度不正確");
 
     }
 
+    data.characterTransform = transform;
+
   }
+
+
+  /***********************************************
+   * 07｜環境素材類型
+   ***********************************************/
+
+  if (input.environmentKind !== undefined) {
+
+    if (type !== "environment") {
+
+      throw new Error("角色素材不能包含環境類型");
+
+    }
+
+    if (
+
+      !["BACKGROUND", "LAYER"].includes(
+
+        input.environmentKind
+
+      )
+
+    ) {
+
+      throw new Error("環境素材類型不正確");
+
+    }
+
+    data.environmentKind = input.environmentKind;
+
+  }
+
+
+  /***********************************************
+   * 08｜環境尺寸與圖層
+   ***********************************************/
+
+  if (input.environmentTransform !== undefined) {
+
+    if (type !== "environment") {
+
+      throw new Error("角色素材不能包含環境圖層");
+
+    }
+
+    data.environmentTransform = cloneMap(
+
+      input.environmentTransform,
+
+      "環境圖層資料",
+
+      20
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 09｜想像接力來源
+   *
+   * 保留原始素材 ID。
+   * 延伸作品使用新的素材 ID。
+   ***********************************************/
 
   if (input.parentAssetId) {
 
@@ -529,9 +888,29 @@ function normalizeMetadata(input) {
 
   }
 
+
+  /***********************************************
+   * 10｜最終資料驗證
+   ***********************************************/
+
+  validateJSON(data);
+
+  const metadataBytes = new TextEncoder().encode(
+
+    JSON.stringify(data)
+
+  ).length;
+
+  if (metadataBytes > 500000) {
+
+    throw new Error("素材記憶資料容量過大");
+
+  }
+
   return data;
 
 }
+
 
 
 /*************************************************
