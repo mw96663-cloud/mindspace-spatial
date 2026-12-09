@@ -26,7 +26,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
 
     MAX_NAME_LENGTH: 100,
 
@@ -659,13 +659,16 @@ async function saveCharacter(
        * 想像接力來源
        *******************************************/
 
-      if (options.parentAssetId) {
+    const parentAssetId =
+  character.parentAssetId ||
+  options.parentAssetId ||
+  null;
 
-        payload.parentAssetId =
+if (parentAssetId) {
 
-          options.parentAssetId;
+  payload.parentAssetId = parentAssetId;
 
-      }
+}
 
       /*******************************************
        * 確認資料容量
@@ -712,10 +715,7 @@ async function saveCharacter(
 }
 
 
-  /***********************************************
-   * 09｜永久保存環境素材
-   ***********************************************/
-
+ 
   
 /***********************************************
  * 09｜永久保存環境素材
@@ -850,13 +850,16 @@ async function saveEnvironment(
        * 想像接力來源
        *******************************************/
 
-      if (options.parentAssetId) {
+     const parentAssetId =
+  asset.parentAssetId ||
+  options.parentAssetId ||
+  null;
 
-        payload.parentAssetId =
+if (parentAssetId) {
 
-          options.parentAssetId;
+  payload.parentAssetId = parentAssetId;
 
-      }
+}
 
       validateMetadata(payload);
 
@@ -1002,6 +1005,195 @@ async function downloadLibraryPNG(asset) {
  * LIBRARY｜加入心智空間
  ***********************************************/
 
+/***********************************************
+ * LIBRARY｜完整角色記憶還原
+ ***********************************************/
+
+function restoreCharacterMemory(asset, result) {
+
+  const renderer =
+    window.MindspaceSpatialCharacter;
+
+  const characterAI =
+    window.MindspaceSpatialCharacterAI;
+
+  const skillMemory =
+    window.MindspaceSpatialSkillMemory;
+
+  const bodyMemory =
+    window.MindspaceSpatialBodyMemory;
+
+  const companion =
+    window.MindspaceSpatialCompanion;
+
+  if (
+    !renderer ||
+    !characterAI ||
+    !skillMemory ||
+    !bodyMemory ||
+    !companion
+  ) {
+    throw new Error("想像接力模組尚未載入");
+  }
+
+  const character = renderer.getCharacter(
+    result.id
+  );
+
+  if (!character) {
+    throw new Error("找不到還原後的角色");
+  }
+
+  const revision = character.revision;
+
+  const sourceRevision =
+    asset.characterRevision || 1;
+
+  let restoredSkills = 0;
+
+  let restoredParts = 0;
+
+  let restoredLife = false;
+
+  /*********************************************
+   * 01｜還原生命特性
+   *********************************************/
+
+  if (asset.lifeProfile) {
+
+    restoredLife = renderer.setLifeProfile(
+
+      character.id,
+
+      revision,
+
+      clone(asset.lifeProfile)
+
+    ) === true;
+
+  }
+
+  /*********************************************
+   * 02｜還原技能記憶
+   *********************************************/
+
+  restoredSkills = skillMemory.restoreLibrarySkills(
+
+    character.id,
+
+    revision,
+
+    asset.skills || [],
+
+    sourceRevision
+
+  );
+
+  /*********************************************
+   * 03｜確認裁切位置一致
+   *********************************************/
+
+  const savedCrop =
+    asset.characterTransform?.imageCrop;
+
+  const currentCrop =
+    character.imageCrop;
+
+  const sameCrop = Boolean(
+
+    savedCrop &&
+
+    currentCrop &&
+
+    ["x", "y", "width", "height"].every(
+
+      function(key) {
+
+        return (
+
+          Number.isFinite(savedCrop[key]) &&
+
+          Number.isFinite(currentCrop[key]) &&
+
+          Math.abs(
+            savedCrop[key] -
+            currentCrop[key]
+          ) <= 0.000001
+
+        );
+
+      }
+
+    )
+
+  );
+
+  /*********************************************
+   * 04｜還原身體部位記憶
+   *********************************************/
+
+  if (sameCrop) {
+
+    restoredParts = bodyMemory.restoreLibraryParts(
+
+      character.id,
+
+      revision,
+
+      asset.bodyMemory || [],
+
+      sourceRevision
+
+    );
+
+  }
+
+  /*********************************************
+   * 05｜註冊 Character AI
+   *********************************************/
+
+  characterAI.registerLibraryCharacter(
+    character.id
+  );
+
+  /*********************************************
+   * 06｜AI 姊姊認識角色
+   *********************************************/
+
+  const role = companion.registerLibraryRole(
+    character.id
+  );
+
+  if (!role) {
+
+    throw new Error(
+      "AI 姊姊尚未完成角色記憶還原"
+    );
+
+  }
+
+  const memoryResult = {
+
+    characterId: character.id,
+
+    assetId: asset.id,
+
+    restoredSkills: restoredSkills,
+
+    restoredParts: restoredParts,
+
+    restoredLife: restoredLife,
+
+    sameCrop: sameCrop
+
+  };
+
+  emit("memory-restored", memoryResult);
+
+  return memoryResult;
+
+}
+
 async function importAsset(
 
   assetId,
@@ -1074,15 +1266,33 @@ async function importAsset(
 
     }
 
-    result = await renderer.importLibraryCharacter(
+  
+result = await renderer.importLibraryCharacter(
 
-      asset,
+  asset,
 
-      imageSource,
+  imageSource,
 
-      position
+  position
 
-    );
+);
+
+const restoredMemory = restoreCharacterMemory(
+
+  asset,
+
+  result
+
+);
+
+result = {
+
+  ...result,
+
+  restoredMemory
+
+};
+
 
   } else {
 
