@@ -22,7 +22,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.6.0",
+    VERSION: "1.6.1",
 
     MAX_QUEUE: 15,
 
@@ -37,7 +37,9 @@
   };
 
   const characters = new Map();
+const removedCharacterIds = new Set();
 
+const removedIdentities = new Set();
   const acceptedRequests = new Set();
 
   const queue = [];
@@ -140,25 +142,49 @@
    * 02｜驗證生成工作
    ***********************************************/
 
-  function assertActive(job) {
+ 
+function assertActive(job) {
 
-    if (
+  if (
 
-      job.generation !== generation ||
+    job.generation !== generation ||
 
-      !authorized()
+    !authorized() ||
 
-    ) {
+    (
 
-      const error = new Error("角色生成已取消");
+      job.characterId &&
 
-      error.cancelled = true;
+      removedCharacterIds.has(
+        String(job.characterId)
+      )
 
-      throw error;
+    ) ||
 
-    }
+    (
+
+      job.scan?.identity &&
+
+      removedIdentities.has(
+        job.scan.identity
+      )
+
+    )
+
+  ) {
+
+    const error = new Error(
+      "角色生成已取消"
+    );
+
+    error.cancelled = true;
+
+    throw error;
 
   }
+
+}
+
 
   /***********************************************
    * 03｜等待圖片通道
@@ -1306,6 +1332,17 @@ function registerLibraryCharacter(characterId) {
     ? String(request.characterId)
 
     : null;
+   if (
+
+  characterId &&
+
+  removedCharacterIds.has(characterId)
+
+) {
+
+  return null;
+
+}
 /***********************************************
  * FIX 02-A｜首次生成身分安全限制
  ***********************************************/
@@ -1391,7 +1428,17 @@ roleId: previous.roleId,
     }
 
   }
+if (
 
+  scan.identity &&
+
+  removedIdentities.has(scan.identity)
+
+) {
+
+  return null;
+
+}
   /***********************************************
    * 03｜防止首次生成重複
    ***********************************************/
@@ -1701,6 +1748,91 @@ roleId: previous.roleId,
   /***********************************************
    * 16｜公開模組
    ***********************************************/
+
+/***********************************************
+ * EDGE REMOVE｜同步移除 AI 角色
+ ***********************************************/
+
+function removeCharacter(id, detail = {}) {
+
+  id = String(id);
+
+  const item = characters.get(id);
+
+  const identity =
+    item?.identity ||
+    detail.identity ||
+    null;
+
+  removedCharacterIds.add(id);
+
+  if (identity) {
+
+    removedIdentities.add(identity);
+
+  }
+
+  characters.delete(id);
+
+  // 移除尚未開始的角色修改工作。
+
+  for (let i = queue.length - 1; i >= 0; i--) {
+
+    const job = queue[i];
+
+    if (
+
+      String(job.characterId) === id ||
+
+      (
+
+        identity &&
+
+        job.scan?.identity === identity
+
+      )
+
+    ) {
+
+      queue.splice(i, 1);
+
+    }
+
+  }
+
+  if (lastCharacterId === id) {
+
+    const remaining = Array.from(
+      characters.keys()
+    );
+
+    lastCharacterId =
+      remaining[remaining.length - 1] || null;
+
+  }
+
+  return true;
+
+}
+
+window.addEventListener(
+
+  "mindspace:character-removed",
+
+  function(event) {
+
+    const detail = event.detail;
+
+    if (!detail?.id) return;
+
+    removeCharacter(
+      detail.id,
+      detail
+    );
+
+  }
+
+);
 
   window.MindspaceSpatialCharacterAI = {
     registerLibraryCharacter,
