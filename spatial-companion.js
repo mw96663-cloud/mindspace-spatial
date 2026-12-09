@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.14.0",
+    VERSION: "1.14.1",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -5477,6 +5477,89 @@ selectedDigitalCharacterId:
     }
   );
 
+
+/***********************************************
+ * EDGE REMOVE｜AI 姊姊同步角色移除
+ ***********************************************/
+
+window.addEventListener(
+
+  "mindspace:character-removed",
+
+  function(event) {
+
+    const detail = event.detail;
+
+    if (!detail?.id) return;
+
+    const characterId = String(detail.id);
+
+    for (const [roleId, role] of state.roles) {
+
+      if (
+
+        String(role.characterId) !== characterId
+
+      ) {
+
+        continue;
+
+      }
+
+      if (state.activeRoleId === roleId) {
+
+        state.activeRoleId = null;
+
+        state.speechRevision++;
+
+        state.generation++;
+
+        clearPending("character-removed");
+
+      }
+
+      if (state.pending?.roleId === roleId) {
+
+        clearPending("character-removed");
+
+      }
+
+      pendingInitialCharacters.delete(roleId);
+
+      state.roles.delete(roleId);
+
+    }
+
+    if (
+
+      String(selectedDigitalCharacterId) ===
+        characterId
+
+    ) {
+
+      selectedDigitalCharacterId = null;
+
+    }
+
+    emit(
+
+      "mindspace:companion-role-removed",
+
+      {
+
+        characterId: characterId,
+
+        roleId: detail.roleId || null,
+
+        reason: "SCREEN_EDGE"
+
+      }
+
+    );
+
+  }
+
+);
 
 window.addEventListener("pagehide", stop);
 
