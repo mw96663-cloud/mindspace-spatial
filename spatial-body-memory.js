@@ -23,7 +23,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
 
     MAX_CHARACTERS: 150,
 
@@ -640,6 +640,93 @@
 
   }
 
+/***********************************************
+ * LIBRARY｜還原身體部位記憶
+ ***********************************************/
+
+function restoreLibraryParts(
+  characterId,
+  revision,
+  parts,
+  sourceRevision
+) {
+
+  const character = getCharacter(characterId);
+
+  if (
+    !character ||
+    character.revision !== revision ||
+    !Array.isArray(parts)
+  ) {
+    return 0;
+  }
+
+  const id = String(characterId);
+
+  if (
+    !memory.has(id) &&
+    memory.size >= CONFIG.MAX_CHARACTERS
+  ) {
+    return 0;
+  }
+
+  const record = {
+    characterId: id,
+    revision: revision,
+    parts: new Map(),
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  };
+
+  for (
+    const original of parts.slice(
+      0,
+      CONFIG.MAX_PARTS_PER_CHARACTER
+    )
+  ) {
+
+    if (
+      !validateAnchor(original) ||
+      original.characterRevision !== sourceRevision
+    ) {
+      continue;
+    }
+
+    const key = normalizePart(original.part);
+
+    const item = {
+
+      ...clone(original),
+
+      characterId: id,
+
+      characterRevision: revision,
+
+      key: key,
+
+      originalCharacterId:
+        original.characterId,
+
+      restoredFromLibrary: true,
+
+      restoredAt: Date.now()
+
+    };
+
+    if (!validateAnchor(item)) {
+      continue;
+    }
+
+    record.parts.set(key, item);
+
+  }
+
+  memory.set(id, record);
+
+  return record.parts.size;
+
+}
+
 
   /***********************************************
    * 08｜取得所有記憶資料
@@ -748,7 +835,7 @@
     version: CONFIG.VERSION,
 
     remember: remember,
-
+restoreLibraryParts: restoreLibraryParts,
     getAnchor: getAnchor,
 
     resolveParts: resolveParts,
