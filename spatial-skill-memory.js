@@ -19,7 +19,7 @@
   if (window.MindspaceSpatialSkillMemory) return;
 
   const CONFIG = {
-    VERSION: "1.0.1",
+    VERSION: "1.1.0",
     MAX_CHARACTERS: 150,
     MAX_SKILLS: 100
   };
@@ -498,6 +498,94 @@
 
   }
 
+/***********************************************
+ * LIBRARY｜還原角色技能記憶
+ ***********************************************/
+
+function restoreLibrarySkills(
+  characterId,
+  revision,
+  skills,
+  sourceRevision
+) {
+
+  const character = getCharacter(characterId);
+
+  if (
+    !character ||
+    character.revision !== revision ||
+    !Array.isArray(skills)
+  ) {
+    return 0;
+  }
+
+  const record = getRecord(characterId, true);
+
+  let restored = 0;
+
+  for (const original of skills.slice(0, CONFIG.MAX_SKILLS)) {
+
+    if (
+      !original ||
+      original.characterRevision !== sourceRevision ||
+      !validProvenance(original.provenance) ||
+      !Array.isArray(original.effects) ||
+      !original.effects.length ||
+      !clean(original.name)
+    ) {
+      continue;
+    }
+
+    if (record.skills.size >= CONFIG.MAX_SKILLS) {
+      break;
+    }
+
+    const id = crypto.randomUUID();
+
+    const item = {
+      ...clone(original),
+
+      id: id,
+
+      characterId: String(characterId),
+
+      characterRevision: revision,
+
+      // 不直接沿用其他角色的定位資料。
+      // 實際定位由身體部位記憶負責。
+
+      anchors: [],
+
+      source: "LIBRARY",
+
+      originalSkillId: original.id || null,
+
+      restoredAt: Date.now()
+    };
+
+    record.skills.set(id, item);
+
+    restored++;
+
+  }
+
+  const latest = Array.from(
+    record.skills.values()
+  ).sort(function(a, b) {
+
+    return (b.lastPlayedAt || 0) -
+      (a.lastPlayedAt || 0);
+
+  })[0];
+
+  record.lastSkillId = latest
+    ? latest.id
+    : null;
+
+  return restored;
+
+}
+
   /***********************************************
    * 06｜完整記憶資料
    ***********************************************/
@@ -583,6 +671,7 @@
     version: CONFIG.VERSION,
 
     remember: remember,
+    restoreLibrarySkills: restoreLibrarySkills,
 
     findSkill: findSkill,
 
