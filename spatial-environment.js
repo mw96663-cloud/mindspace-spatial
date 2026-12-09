@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.1",
+    VERSION: "1.2.3",
 
     MAX_LAYERS: 30,
 
@@ -1892,10 +1892,262 @@ worldPreserved: true,
   );
 
   /***********************************************
+   * STEP 04-B2
+   * 環境素材獨立匯出接口
+   *
+   * 不修改原有背景
+   * 不修改圖層
+   * 不呼叫 OpenAI
+   * 不影響世界渲染
+   ***********************************************/
+
+  function getLibraryAssets() {
+
+    const result = [];
+
+    if (background && background.image) {
+
+      result.push({
+
+        id: String(background.id),
+
+        kind: "BACKGROUND",
+
+        description: background.description || "",
+
+        revision: background.revision || 1
+
+      });
+
+    }
+
+    for (const item of layers) {
+
+      if (!item.image) continue;
+
+      result.push({
+
+        id: String(item.id),
+
+        kind: "LAYER",
+
+        description: item.description || "",
+
+        revision: item.revision || 1
+
+      });
+
+    }
+
+    return result;
+
+  }
+
+
+  async function exportLibraryAsset(id) {
+
+    const assetId = String(id);
+
+    let item = null;
+
+    let kind = null;
+
+    if (
+
+      background &&
+
+      String(background.id) === assetId
+
+    ) {
+
+      item = background;
+
+      kind = "BACKGROUND";
+
+    } else {
+
+      item = layers.find(function(layer) {
+
+        return String(layer.id) === assetId;
+
+      }) || null;
+
+      kind = "LAYER";
+
+    }
+
+    if (!item || !item.image) {
+
+      throw new Error("找不到指定的環境素材");
+
+    }
+
+    const provenance = item.provenance;
+
+    if (
+
+      !provenance ||
+
+      provenance.provider !== "OpenAI" ||
+
+      provenance.verified !== true ||
+
+      !provenance.requestId ||
+
+      !provenance.responseId
+
+    ) {
+
+      throw new Error("環境素材缺少有效的 AI 來源");
+
+    }
+
+    const source = item.image;
+
+    const width =
+
+      source.naturalWidth || source.width;
+
+    const height =
+
+      source.naturalHeight || source.height;
+
+    if (
+
+      !Number.isFinite(width) ||
+
+      !Number.isFinite(height) ||
+
+      width <= 0 ||
+
+      height <= 0
+
+    ) {
+
+      throw new Error("環境素材圖片尺寸不正確");
+
+    }
+
+    // 只在使用者儲存時建立一次畫布。
+    // 不在每一幀渲染時執行。
+
+    const ratio = Math.min(
+
+      1,
+
+      2048 / Math.max(width, height)
+
+    );
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = Math.max(
+
+      1,
+
+      Math.round(width * ratio)
+
+    );
+
+    canvas.height = Math.max(
+
+      1,
+
+      Math.round(height * ratio)
+
+    );
+
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) {
+
+      throw new Error("無法建立素材匯出畫布");
+
+    }
+
+    ctx.drawImage(
+
+      source,
+
+      0,
+
+      0,
+
+      canvas.width,
+
+      canvas.height
+
+    );
+
+    const metadata = {
+
+      id: assetId,
+
+      kind: kind,
+
+      description: item.description || "",
+
+      revision: item.revision || 1,
+
+      provenance: JSON.parse(
+
+        JSON.stringify(provenance)
+
+      )
+
+    };
+
+    try {
+
+      const blob = await new Promise(
+
+        function(resolve, reject) {
+
+          canvas.toBlob(function(value) {
+
+            if (!value) {
+
+              reject(
+
+                new Error("環境 PNG 匯出失敗")
+
+              );
+
+              return;
+
+            }
+
+            resolve(value);
+
+          }, "image/png");
+
+        }
+
+      );
+
+      return {
+
+        ...metadata,
+
+        image: blob
+
+      };
+
+    } finally {
+
+      canvas.width = 1;
+
+      canvas.height = 1;
+
+    }
+
+  }
+
+  /***********************************************
    * 21｜公開接口
    ***********************************************/
 
-  window.MindspaceSpatialEnvironment = {
+   window.MindspaceSpatialEnvironment = {
 
     version: CONFIG.VERSION,
 
@@ -1907,10 +2159,13 @@ worldPreserved: true,
 
     getStatus,
 
-    cancelPending
+    cancelPending,
+
+    getLibraryAssets,
+
+    exportLibraryAsset
 
   };
-
   console.info(
 
     "[Mindspace Environment] V" +
