@@ -160,7 +160,7 @@ input[type="range"] {
 </style>
 
 <link rel="stylesheet" href="./spatial-ui.css?v=1.3.0">
-
+<link rel="stylesheet" href="./spatial-library-ui.css?v=1.0.0">
 </head>
 <body>
 
@@ -1965,7 +1965,7 @@ setStatus(
   src="./spatial-firebase.js?v=1.0.0">
 </script>
 <script src="./spatial-library.js?v=1.0.0"></script>
-
+<script src="./spatial-library-ui.js?v=1.0.0"></script>
 <!-- =========================================
      STEP 04-B1 Firebase 暫時測試面板
 ========================================= -->
@@ -2779,6 +2779,15 @@ setStatus(
 })();
 
 </script>
+<style>
 
+/* 暫時隱藏開發測試面板 */
+
+#spatial-firebase-test,
+#spatial-library-test {
+  display: none !important;
+}
+
+</style>
 </body>
 </html>
