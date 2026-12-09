@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.3",
+    VERSION: "1.2.4",
 
     MAX_LAYERS: 30,
 
@@ -1662,17 +1662,24 @@ function enqueue(detail) {
    * 17｜世界渲染
    ***********************************************/
 
-  function draw(ctx, W, H, now) {
 
-    if (!background) return false;
+function draw(ctx, W, H, now) {
 
-    ctx.save();
+  if (!background && layers.length === 0) {
 
-    try {
+    return false;
 
-      ctx.globalCompositeOperation = "source-over";
+  }
 
-      ctx.globalAlpha = 1;
+  ctx.save();
+
+  try {
+
+    ctx.globalCompositeOperation = "source-over";
+
+    ctx.globalAlpha = 1;
+
+    if (background) {
 
       drawCover(
 
@@ -1686,42 +1693,46 @@ function enqueue(detail) {
 
       );
 
-      const orderedLayers = layers
+    }
 
-        .slice()
+    const orderedLayers = layers
 
-       .sort((a, b) => {
+      .slice()
 
-  const depthA = Number.isFinite(a.depth)
+      .sort((a, b) => {
 
-    ? a.depth
+        const depthA = Number.isFinite(a.depth)
 
-    : a.y;
+          ? a.depth
 
-  const depthB = Number.isFinite(b.depth)
+          : a.y;
 
-    ? b.depth
+        const depthB = Number.isFinite(b.depth)
 
-    : b.y;
+          ? b.depth
 
-  return depthA - depthB;
+          : b.y;
 
-});
-      for (const item of orderedLayers) {
+        return depthA - depthB;
 
-        drawLayer(ctx, item, W, H, now);
+      });
 
-      }
+    for (const item of orderedLayers) {
 
-    } finally {
-
-      ctx.restore();
+      drawLayer(ctx, item, W, H, now);
 
     }
 
-    return true;
+  } finally {
+
+    ctx.restore();
 
   }
+
+  return Boolean(background);
+
+}
+ 
 
   /***********************************************
    * 18｜狀態診斷
@@ -2238,6 +2249,292 @@ metadata.environmentTransform.imageHeight =
 
   }
 
+/***********************************************
+ * LIBRARY｜還原環境素材
+ ***********************************************/
+
+async function importLibraryEnvironment(
+
+  asset,
+
+  imageSource,
+
+  position = {}
+
+) {
+
+  if (
+
+    !asset ||
+
+    asset.type !== "environment" ||
+
+    asset.sourceWorld !== "spatial" ||
+
+    !asset.id ||
+
+    typeof imageSource !== "string" ||
+
+    !imageSource.startsWith("data:image/png;base64,")
+
+  ) {
+
+    throw new Error("環境素材資料不正確");
+
+  }
+
+  const kind = asset.environmentKind;
+
+  if (
+
+    !["BACKGROUND", "LAYER"].includes(kind)
+
+  ) {
+
+    throw new Error(
+
+      "此素材缺少背景或環境物件類型，請重新收藏"
+
+    );
+
+  }
+
+  if (running || queue.length > 0) {
+
+    throw new Error(
+
+      "AI 正在建立環境，請稍後再加入素材"
+
+    );
+
+  }
+
+  const currentGeneration = generation;
+
+  const image = await loadImage(imageSource);
+
+  if (
+
+    generation !== currentGeneration ||
+
+    running ||
+
+    queue.length > 0
+
+  ) {
+
+    throw new Error("環境正在更新，請重新加入");
+
+  }
+
+  const id = "library-" + crypto.randomUUID();
+
+  const description = clean(
+
+    asset.description || asset.name,
+
+    1500
+
+  );
+
+  const transform =
+
+    asset.environmentTransform || {};
+
+  const provenance = {
+
+    ...(asset.imageProvenance || {})
+
+  };
+
+  const now = performance.now();
+
+  /*********************************************
+   * 完整背景
+   *********************************************/
+
+  if (kind === "BACKGROUND") {
+
+    background = {
+
+      id,
+
+      image,
+
+      description,
+
+      source: "LIBRARY",
+
+      parentAssetId: String(asset.id),
+
+      provenance,
+
+      revision: 1,
+
+      createdAt: now,
+
+      updatedAt: Date.now()
+
+    };
+
+  } else {
+
+    /*******************************************
+     * 獨立環境物件
+     *******************************************/
+
+    if (layers.length >= CONFIG.MAX_LAYERS) {
+
+      throw new Error("環境物件數量已達上限");
+
+    }
+
+    const x = clamp(
+
+      Number.isFinite(position.x)
+
+        ? position.x
+
+        : 0.5,
+
+      0.05,
+
+      0.95
+
+    );
+
+    const y = clamp(
+
+      Number.isFinite(position.y)
+
+        ? position.y
+
+        : 0.7,
+
+      0.05,
+
+      0.95
+
+    );
+
+    const width = clamp(
+
+      Number.isFinite(transform.width)
+
+        ? transform.width
+
+        : 0.3,
+
+      0.1,
+
+      1.2
+
+    );
+
+    const depth = clamp(
+
+      Number.isFinite(transform.depth)
+
+        ? transform.depth
+
+        : y,
+
+      0,
+
+      1
+
+    );
+
+    const placement = {
+
+      x,
+
+      y,
+
+      width,
+
+      depth
+
+    };
+
+    layers.push({
+
+      id,
+
+      image,
+
+      description,
+
+      source: "LIBRARY",
+
+      parentAssetId: String(asset.id),
+
+      provenance,
+
+      layoutProvenance: null,
+
+      reasoning: "使用者從素材庫指定位置",
+
+      placement,
+
+      x,
+
+      y,
+
+      width,
+
+      depth,
+
+      revision: 1,
+
+      createdAt: now,
+
+      updatedAt: Date.now()
+
+    });
+
+  }
+
+  history.push({
+
+    id,
+
+    kind,
+
+    description,
+
+    source: "LIBRARY",
+
+    parentAssetId: String(asset.id)
+
+  });
+
+  const result = {
+
+    id,
+
+    kind,
+
+    description,
+
+    source: "LIBRARY",
+
+    parentAssetId: String(asset.id)
+
+  };
+
+  emit(
+
+    "mindspace:library-environment-imported",
+
+    result
+
+  );
+
+  return result;
+
+}
+
   /***********************************************
    * 21｜公開接口
    ***********************************************/
@@ -2257,7 +2554,7 @@ metadata.environmentTransform.imageHeight =
     cancelPending,
 
     getLibraryAssets,
-
+importLibraryEnvironment,
     exportLibraryAsset
 
   };
