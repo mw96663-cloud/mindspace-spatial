@@ -23,7 +23,7 @@
 
  const CONFIG = {
 
-  VERSION: "1.5.3",
+  VERSION: "1.5.4",
 
   MAX_CHARACTERS: 30,
 
@@ -35,7 +35,7 @@
 
   IMAGE_TIMEOUT: 20000,
 
-  DEFAULT_SCALE: 0.75,
+  DEFAULT_SCALE: 0.90,
 
   MIN_SCALE: 0.2,
 
@@ -46,6 +46,7 @@
 };
 
   const characters = new Map();
+  const removedCharacterIds = new Set();
 
   const pending = new Map();
 
@@ -484,6 +485,9 @@
     }
 
     const id = String(data.id);
+    if (removedCharacterIds.has(id)) {
+  return null;
+}
 
     const previous = characters.get(id);
 
@@ -1314,13 +1318,11 @@ const transform = getVisualTransform(
 
   try {
 
-    ctx.globalAlpha =
-
-      item.opacity *
-
-      easedFade *
-
-      transform.opacity;
+   ctx.globalAlpha =
+  item.opacity *
+  easedFade *
+  transform.opacity *
+  (item.edgeOpacity ?? 1);
 
     ctx.translate(
 
@@ -1563,6 +1565,60 @@ const transform = getVisualTransform(
   return true;
 
 }
+  
+/***********************************************
+ * EDGE REMOVE｜角色邊緣移除
+ ***********************************************/
+
+function setEdgePreview(id, amount = 0) {
+
+  const item = characters.get(String(id));
+
+  if (!item) return false;
+
+  item.edgeOpacity =
+    1 - clamp(amount, 0, 1) * 0.75;
+
+  return true;
+
+}
+
+function removeCharacter(id) {
+
+  id = String(id);
+
+  const item = characters.get(id);
+
+  if (!item) return false;
+
+  const detail = serialize(item);
+
+  removedCharacterIds.add(id);
+
+  pending.delete(id);
+
+  characters.delete(id);
+
+  if (lastCharacterId === id) {
+
+    const remaining = Array.from(
+      characters.keys()
+    );
+
+    lastCharacterId =
+      remaining[remaining.length - 1] || null;
+
+  }
+
+  emit(
+    "mindspace:character-removed",
+    detail
+  );
+
+  return true;
+
+}
+
   function setVisible(id, visible) {
 
     const item = characters.get(String(id));
@@ -2041,6 +2097,10 @@ window.addEventListener(
     setLinked,
 
     setVisible,
+
+    setEdgePreview,
+
+removeCharacter,
 
     setLifeProfile,
 
