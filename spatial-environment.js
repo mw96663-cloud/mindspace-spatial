@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.3",
+    VERSION: "1.2.2",
 
     MAX_LAYERS: 30,
 
