@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.4",
+    VERSION: "1.2.5",
 
     MAX_LAYERS: 30,
 
@@ -2352,10 +2352,39 @@ async function importLibraryEnvironment(
   /*********************************************
    * 完整背景
    *********************************************/
+if (kind === "BACKGROUND") {
 
-  if (kind === "BACKGROUND") {
+    /*********************************************
+     * FIX 07-A｜完整背景替換
+     *
+     * 01 確認新背景圖片已成功載入
+     * 02 替換目前完整背景
+     * 03 清除舊環境疊加圖層
+     * 04 保留所有數位角色
+     * 05 保留 Firebase 原始素材
+     *********************************************/
 
-    background = {
+    if (
+
+      !image ||
+
+      !image.naturalWidth ||
+
+      !image.naturalHeight
+
+    ) {
+
+      throw new Error(
+        "素材庫背景載入失敗，保留原有背景"
+      );
+
+    }
+
+    const previousBackground = background;
+
+    const removedLayerCount = layers.length;
+
+    const nextBackground = {
 
       id,
 
@@ -2376,6 +2405,52 @@ async function importLibraryEnvironment(
       updatedAt: Date.now()
 
     };
+
+    /*********************************************
+     * 成功載入後才替換
+     *********************************************/
+
+    background = nextBackground;
+
+    /*********************************************
+     * 清除舊環境圖層
+     *
+     * 僅清除目前畫面的環境圖層。
+     * 不刪除 Firebase 資料。
+     * 不清除任何數位角色。
+     *********************************************/
+
+    layers.length = 0;
+
+    console.info(
+
+      "[Mindspace Environment] FIX 07-A",
+
+      {
+
+        action: "LIBRARY_BACKGROUND_REPLACED",
+
+        previousBackgroundId:
+
+          previousBackground
+
+            ? previousBackground.id
+
+            : null,
+
+        newBackgroundId: background.id,
+
+        parentAssetId: String(asset.id),
+
+        removedLayerCount,
+
+        remainingLayerCount: layers.length,
+
+        charactersPreserved: true
+
+      }
+
+    );
 
   } else {
 
