@@ -18,7 +18,7 @@
 
   const CONFIG = {
 
-    VERSION: "1.2.5",
+    VERSION: "1.2.6",
 
     MAX_LAYERS: 30,
 
@@ -677,40 +677,390 @@ function buildBackgroundPrompt(job) {
   /***********************************************
    * 11｜建立第一個世界
    ***********************************************/
+/*************************************************
+ * FIX 07-B4
+ * 取得目前完整環境圖片
+ *
+ * 01 保留目前背景
+ * 02 保留舊版環境圖層內容
+ * 03 不包含獨立互動角色
+ * 04 不包含攝影機畫面
+ * 05 不包含操作介面
+ *************************************************/
 
-  async function createBackground(job) {
+function captureEnvironmentReference() {
+
+  if (!background || !background.image) {
+
+    throw new Error("目前沒有可編輯的背景");
+
+  }
+
+  const canvas = document.createElement("canvas");
+
+  canvas.width = 1536;
+
+  canvas.height = 1024;
+
+  const ctx = canvas.getContext("2d");
+
+  if (!ctx) {
+
+    throw new Error("無法建立環境圖片");
+
+  }
+
+  ctx.fillStyle = "#FFFFFF";
+
+  ctx.fillRect(
+
+    0,
+
+    0,
+
+    canvas.width,
+
+    canvas.height
+
+  );
+
+  /***********************************************
+   * 只繪製環境，不繪製角色
+   ***********************************************/
+
+  draw(
+
+    ctx,
+
+    canvas.width,
+
+    canvas.height,
+
+    performance.now()
+
+  );
+
+  const image = canvas.toDataURL("image/png");
+
+  if (
+
+    !image.startsWith("data:image/png;base64,") ||
+
+    image.length > 12000000
+
+  ) {
+
+    throw new Error("完整背景圖片格式錯誤或過大");
+
+  }
+
+  return image;
+
+}
+
+
+/*************************************************
+ * FIX 07-B4
+ * 真實 OpenAI 完整背景融合
+ *************************************************/
+
+async function editCompleteBackground(job, previous) {
 
   assertValid(job);
 
-  const previous = background;
+  const ai = getAI();
+
+  if (
+
+    !ai ||
+
+    typeof ai.editEnvironmentImage !== "function"
+
+  ) {
+
+    throw new Error(
+
+      "完整環境圖片編輯模組尚未載入"
+
+    );
+
+  }
+
+  /***********************************************
+   * 01｜等待 OpenAI 圖片通道
+   ***********************************************/
+
+  await waitImageChannel(job);
+
+  assertValid(job);
+
+  if (background !== previous) {
+
+    throw new Error("目前背景已變更，取消舊請求");
+
+  }
+
+  /***********************************************
+   * 02｜取得目前完整環境
+   ***********************************************/
+
+  const referenceImage =
+
+    captureEnvironmentReference();
+
+  /***********************************************
+   * 03｜建立兒童最新想像指令
+   ***********************************************/
+
+  const target = layers.find(function(item) {
+
+    return String(item.id) === String(job.targetId);
+
+  });
+
+  const prompt = [
+
+    "Edit the supplied complete existing environment.",
+
+    "Preserve existing scenery unless explicitly changed.",
+
+    "Integrate new scenery naturally into the landscape.",
+
+    "Respect the child's imaginative instructions.",
+
+    "Do not generate an isolated transparent object.",
+
+    "Return one complete opaque background.",
+
+    "Requested operation: " + job.operation,
+
+    target
+
+      ? "Target scenery: " + target.description
+
+      : "",
+
+    "Child's latest request:",
+
+    job.description,
+
+    "AI interpretation:",
+
+    job.imagePrompt || ""
+
+  ].filter(Boolean).join("\n").slice(0, 3000);
+
+  /***********************************************
+   * 04｜通知完整背景融合開始
+   ***********************************************/
 
   setStage("GENERATING_BACKGROUND", {
 
     description: job.description,
 
-    replacing: Boolean(previous)
+    replacing: true,
+
+    mode: "FULL_BACKGROUND_EDIT",
+
+    environmentId: previous.id,
+
+    revision: previous.revision || 1
 
   });
 
-  /*********************************************
-   * 01｜生成期間保留原有背景
-   *********************************************/
+  /***********************************************
+   * 05｜呼叫真實 OpenAI 圖片編輯
+   ***********************************************/
 
-  const result = await generate(
+  const result = await ai.editEnvironmentImage({
 
-    job,
+    environmentId: String(previous.id),
 
-    buildBackgroundPrompt(job),
+    image: referenceImage,
 
-    "ENVIRONMENT"
+    prompt: prompt,
 
-  );
+    previousDescription:
+
+      String(previous.description || "").slice(0, 2000)
+
+  });
 
   assertValid(job);
 
-  /*********************************************
-   * 02｜確認新背景有效
-   *********************************************/
+  /***********************************************
+   * 06｜驗證真實 OpenAI 回應
+   ***********************************************/
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.type !== "ENVIRONMENT_EDIT" ||
+
+    result.kind !== "ENVIRONMENT" ||
+
+    result.environmentId !== String(previous.id) ||
+
+    result.referenceImageUsed !== true ||
+
+    result.fullBackground !== true ||
+
+    result.cached !== false ||
+
+    result.newAPIRequest !== true ||
+
+    !result.responseId ||
+
+    !result.requestId ||
+
+    typeof result.image !== "string" ||
+
+    !result.image.startsWith("data:image/png;base64,")
+
+  ) {
+
+    throw new Error(
+
+      "未取得可驗證的完整融合背景"
+
+    );
+
+  }
+
+  /***********************************************
+   * 07｜完整載入新背景
+   ***********************************************/
+
+  const image = await loadImage(result.image);
+
+  assertValid(job);
+
+  if (
+
+    !image ||
+
+    !image.naturalWidth ||
+
+    !image.naturalHeight
+
+  ) {
+
+    throw new Error("融合背景載入失敗");
+
+  }
+
+  if (background !== previous) {
+
+    throw new Error("目前背景已變更，取消舊結果");
+
+  }
+
+  /***********************************************
+   * 08｜回傳完整背景與生成來源
+   ***********************************************/
+
+  return {
+
+    image: image,
+
+    provenance: {
+
+      provider: "OpenAI",
+
+      verified: true,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      cached: false,
+
+      newAPIRequest: true,
+
+      referenceImageUsed: true,
+
+      fullBackground: true,
+
+      operation: "ENVIRONMENT_EDIT",
+
+      generatedAt: Date.now()
+
+    }
+
+  };
+
+}
+/*************************************************
+ * FIX 07-B4
+ * 完整環境生成與持續融合 V1.2.6
+ *************************************************/
+
+async function createBackground(job) {
+
+  assertValid(job);
+
+  const previous = background;
+
+  let result = null;
+
+  /***********************************************
+   * 01｜判斷首次生成或持續融合
+   ***********************************************/
+
+  if (!previous) {
+
+    setStage("GENERATING_BACKGROUND", {
+
+      description: job.description,
+
+      replacing: false,
+
+      mode: "FIRST_BACKGROUND"
+
+    });
+
+    /*********************************************
+     * 尚未建立背景
+     * 使用原本真實 OpenAI 圖片生成
+     *********************************************/
+
+    result = await generate(
+
+      job,
+
+      buildBackgroundPrompt(job),
+
+      "ENVIRONMENT"
+
+    );
+
+  } else {
+
+    /*********************************************
+     * 已存在完整背景
+     * 使用真實 OpenAI 圖片編輯
+     *********************************************/
+
+    result = await editCompleteBackground(
+
+      job,
+
+      previous
+
+    );
+
+  }
+
+  assertValid(job);
+
+  /***********************************************
+   * 02｜驗證新背景
+   ***********************************************/
 
   if (
 
@@ -730,13 +1080,27 @@ function buildBackgroundPrompt(job) {
 
   ) {
 
-    throw new Error("新背景驗證失敗，保留原有世界");
+    throw new Error(
+
+      "新背景驗證失敗，保留原有世界"
+
+    );
 
   }
 
-  /*********************************************
-   * 03｜成功後才替換背景
-   *********************************************/
+  if (background !== previous) {
+
+    throw new Error(
+
+      "背景已變更，取消舊的生成結果"
+
+    );
+
+  }
+
+  /***********************************************
+   * 03｜建立新背景資料
+   ***********************************************/
 
   const nextBackground = {
 
@@ -750,17 +1114,25 @@ function buildBackgroundPrompt(job) {
 
     description: previous
 
-  ? (
+      ? (
 
-      previous.description +
+          previous.description +
 
-      "\n最新修改：" +
+          "\n最新修改：" +
 
-      job.description
+          job.description
 
-    ).slice(-1500)
+        ).slice(-1500)
 
-  : job.description,
+      : job.description,
+
+    source: "OPENAI",
+
+    parentAssetId: previous
+
+      ? previous.parentAssetId || null
+
+      : null,
 
     provenance: result.provenance,
 
@@ -782,14 +1154,29 @@ function buildBackgroundPrompt(job) {
 
   assertValid(job);
 
+  /***********************************************
+   * 04｜新背景成功後才替換
+   ***********************************************/
+
+  const previousLayerCount = layers.length;
+
   background = nextBackground;
 
-  /*********************************************
-   * 04｜記錄世界變化
+  /***********************************************
+   * 05｜清除已融合的獨立環境圖層
    *
-   * 不清除 layers。
-   * 不清除數位角色。
-   *********************************************/
+   * 只清除環境圖層陣列。
+   * 不清除角色。
+   * 不清除技能。
+   * 不清除實體積木。
+   * 不刪除 Firebase 素材。
+   ***********************************************/
+
+  layers.length = 0;
+
+  /***********************************************
+   * 06｜記錄世界變化
+   ***********************************************/
 
   history.push({
 
@@ -803,13 +1190,57 @@ function buildBackgroundPrompt(job) {
 
       : "BACKGROUND",
 
+    operation: job.operation,
+
     description: job.description,
 
     revision: background.revision,
 
+    parentAssetId: background.parentAssetId,
+
     provenance: result.provenance
 
   });
+
+  /***********************************************
+   * 07｜診斷完整背景替換
+   ***********************************************/
+
+  console.info(
+
+    "[Mindspace Environment] FIX 07-B4",
+
+    {
+
+      action: previous
+
+        ? "FULL_BACKGROUND_REPLACED"
+
+        : "FIRST_BACKGROUND_CREATED",
+
+      environmentId: background.id,
+
+      revision: background.revision,
+
+      provider: "OpenAI",
+
+      responseId: result.provenance.responseId,
+
+      requestId: result.provenance.requestId,
+
+      referenceImageUsed: Boolean(previous),
+
+      mergedLayerCount: previousLayerCount,
+
+      remainingLayerCount: layers.length,
+
+      parentAssetId: background.parentAssetId,
+
+      charactersPreserved: true
+
+    }
+
+  );
 
 }
 
@@ -1260,39 +1691,34 @@ async function updateExistingLayer(job) {
  * V1.2.0｜環境操作分流
  *********************************************/
 
-if (job.operation === "BACKGROUND") {
+/*************************************************
+ * FIX 07-B4
+ * 所有環境指令統一完整背景融合
+ *************************************************/
 
-  await createBackground(job);
+if (
 
-}
+  [
 
-else if (job.operation === "ADD") {
+    "BACKGROUND",
 
-  if (!background) {
+    "ADD",
 
-    await createBackground(job);
+    "MOVE",
 
-  } else {
+    "RESIZE",
 
-    await createLayer(job);
+    "MODIFY",
 
-  }
+    "REMOVE"
 
-}
-
-else if (
-
-  ["MOVE", "RESIZE", "MODIFY"]
-
-    .includes(job.operation)
+  ].includes(job.operation)
 
 ) {
 
-  await updateExistingLayer(job);
+  await createBackground(job);
 
-}
-
-else {
+} else {
 
   throw new Error("未知的環境操作");
 
@@ -1418,93 +1844,43 @@ function enqueue(detail) {
 
   ).trim();
 
-  /*********************************************
-   * 01｜驗證操作類型
-   *********************************************/
+  /*************************************************
+ * FIX 07-B4
+ * 完整背景操作驗證
+ *************************************************/
 
-  if (
+if (
 
-    ![
-
-      "ADD",
-
-      "MOVE",
-
-      "RESIZE",
-
-      "MODIFY",
-
-      "BACKGROUND"
-
-    ].includes(operation)
-
-  ) {
-
-    return false;
-
-  }
-
-  /*********************************************
-   * 02｜驗證指定物件
-   *********************************************/
-
-  if (
-
-    ["MOVE", "RESIZE", "MODIFY"]
-
-      .includes(operation)
-
-  ) {
-
-    const exists = layers.some(function(item) {
-
-      return String(item.id) === targetId;
-
-    });
-
-    if (!targetId || !exists) {
-
-      return false;
-
-    }
-
-  }
-
-  /*********************************************
-   * 03｜區分圖片生成需求
-   *********************************************/
-
-  const requiresImage = [
+  ![
 
     "ADD",
 
+    "MOVE",
+
+    "RESIZE",
+
     "MODIFY",
 
-    "BACKGROUND"
+    "BACKGROUND",
 
-  ].includes(operation);
+    "REMOVE"
 
-  if (
+  ].includes(operation)
 
-    requiresImage &&
+) {
 
-    command.needsImage !== true
+  return false;
 
-  ) {
+}
 
-    return false;
+/*************************************************
+ * 不再要求獨立環境圖層 ID
+ *
+ * 所有環境內容已經融合至完整背景。
+ * OpenAI 將直接理解背景圖片與兒童描述。
+ *************************************************/
 
-  }
-
-  const description = clean(
-
-    command.description ||
-
-    environment.description ||
-
-    command.imagePrompt
-
-  );
+const requiresImage = true;
 
   const imagePrompt = clean(
 
