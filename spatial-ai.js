@@ -563,8 +563,9 @@ OPENAI_VISION_TIMEOUT: 90000,
 
   action === "generateImage" ||
 
-  action === "editCharacterImage"
+action === "editCharacterImage" ||
 
+action === "editEnvironmentImage"
 )
 
   ? CONFIG.OPENAI_IMAGE_TIMEOUT
@@ -4797,6 +4798,442 @@ async function editCharacterImage(options = {}) {
   return result;
 
 }
+  /*************************************************
+ * FIX 07-B3
+ * Mindspace Spatial Environment Image Edit V1.0.0
+ *
+ * 01 傳送目前完整背景圖片
+ * 02 傳送兒童最新想像指令
+ * 03 保留原始世界描述
+ * 04 真實 OpenAI 圖片融合
+ * 05 不使用快取圖片
+ * 06 驗證真實 API 回應
+ * 07 保留管理員授權
+ * 08 保留圖片使用額度
+ * 09 驗證完整背景圖片
+ * 10 不影響原有角色及技能
+ *************************************************/
+
+async function editEnvironmentImage(options = {}) {
+
+  /***********************************************
+   * 01｜驗證管理員授權
+   ***********************************************/
+
+  if (!isAuthorized()) {
+
+    throw new Error(
+
+      "請重新登入管理員"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 02｜取得目前世界資料
+   ***********************************************/
+
+  const environmentId = String(
+
+    options.environmentId || ""
+
+  ).trim();
+
+  const prompt = String(
+
+    options.prompt || ""
+
+  ).trim();
+
+  const previousDescription = String(
+
+    options.previousDescription || ""
+
+  ).trim().slice(0, 2000);
+
+  const image = options.image;
+
+  const generation = authGeneration;
+
+
+  /***********************************************
+   * 03｜驗證原始完整背景圖片
+   ***********************************************/
+
+  function validEnvironmentReference(value) {
+
+    return (
+
+      typeof value === "string" &&
+
+      value.length <= 12000000 &&
+
+      /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(
+
+        value
+
+      )
+
+    );
+
+  }
+
+
+  if (
+
+    !environmentId ||
+
+    environmentId.length > 100
+
+  ) {
+
+    throw new Error(
+
+      "缺少目前環境識別碼"
+
+    );
+
+  }
+
+
+  if (
+
+    !prompt ||
+
+    prompt.length > 3000
+
+  ) {
+
+    throw new Error(
+
+      "環境修改描述不正確"
+
+    );
+
+  }
+
+
+  if (!validEnvironmentReference(image)) {
+
+    throw new Error(
+
+      "缺少有效的原始完整背景圖片"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 04｜驗證原始圖片可以正常載入
+   ***********************************************/
+
+  await validateImaginationImage(image);
+
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error(
+
+      "環境圖片編輯已取消"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 05｜記錄完整背景融合請求
+   ***********************************************/
+
+  console.info(
+
+    "[Mindspace Environment Edit] Request",
+
+    {
+
+      environmentId: environmentId,
+
+      prompt: prompt,
+
+      previousDescription: previousDescription,
+
+      referenceImageUsed: true,
+
+      referenceImageLength: image.length,
+
+      provider: "OpenAI",
+
+      action: "editEnvironmentImage"
+
+    }
+
+  );
+
+
+  /***********************************************
+   * 06｜通知環境圖片編輯開始
+   ***********************************************/
+
+  emit(
+
+    "mindspace:environment-image-edit-start",
+
+    {
+
+      environmentId: environmentId,
+
+      prompt: prompt
+
+    }
+
+  );
+
+
+  /***********************************************
+   * 07｜發送真實 OpenAI 圖片編輯請求
+   *
+   * 沿用原有：
+   * 管理員授權
+   * OpenAI 圖片額度
+   * 圖片通道鎖定
+   * GAS Bridge
+   * 錯誤處理
+   ***********************************************/
+
+  const result = await requestImagination(
+
+    "editEnvironmentImage",
+
+    {
+
+      environmentId: environmentId,
+
+      image: image,
+
+      prompt: prompt,
+
+      previousDescription: previousDescription
+
+    },
+
+    "image"
+
+  );
+
+
+  /***********************************************
+   * 08｜確認請求仍然有效
+   ***********************************************/
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error(
+
+      "環境圖片編輯已取消"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 09｜驗證真實 OpenAI 回應
+   ***********************************************/
+
+  if (
+
+    !result ||
+
+    result.success !== true ||
+
+    result.provider !== "OpenAI" ||
+
+    result.type !== "ENVIRONMENT_EDIT" ||
+
+    result.kind !== "ENVIRONMENT" ||
+
+    result.environmentId !== environmentId ||
+
+    result.referenceImageUsed !== true ||
+
+    result.referenceCount !== 1 ||
+
+    result.fullBackground !== true ||
+
+    result.backgroundRequested !== "opaque" ||
+
+    result.newAPIRequest !== true ||
+
+    result.cached !== false ||
+
+    !result.responseId ||
+
+    !result.requestId
+
+  ) {
+
+    throw new Error(
+
+      "無法驗證完整環境圖片來源"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 10｜驗證新生成的完整背景圖片
+   ***********************************************/
+
+  if (
+
+    typeof result.image !== "string" ||
+
+    !result.image.startsWith(
+
+      "data:image/png;base64,iVBORw0KGgo"
+
+    )
+
+  ) {
+
+    throw new Error(
+
+      "OpenAI 未回傳有效的完整背景圖片"
+
+    );
+
+  }
+
+
+  await validateImaginationImage(
+
+    result.image
+
+  );
+
+
+  /***********************************************
+   * 11｜圖片載入後再次確認授權
+   ***********************************************/
+
+  if (
+
+    generation !== authGeneration ||
+
+    !isAuthorized()
+
+  ) {
+
+    throw new Error(
+
+      "環境圖片編輯已取消"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 12｜記錄真實 OpenAI 生成結果
+   ***********************************************/
+
+  console.info(
+
+    "[Mindspace Environment Edit] Success",
+
+    {
+
+      environmentId: environmentId,
+
+      provider: result.provider,
+
+      model: result.model,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      referenceImageUsed:
+
+        result.referenceImageUsed,
+
+      referenceCount:
+
+        result.referenceCount,
+
+      fullBackground:
+
+        result.fullBackground,
+
+      newAPIRequest:
+
+        result.newAPIRequest,
+
+      cached:
+
+        result.cached,
+
+      elapsedMs:
+
+        result.elapsedMs
+
+    }
+
+  );
+
+
+  /***********************************************
+   * 13｜通知完整背景生成完成
+   ***********************************************/
+
+  emit(
+
+    "mindspace:environment-image-edited",
+
+    {
+
+      environmentId: environmentId,
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId,
+
+      referenceImageUsed: true,
+
+      fullBackground: true,
+
+      elapsedMs: result.elapsedMs
+
+    }
+
+  );
+
+
+  /***********************************************
+   * 14｜回傳新的完整背景圖片
+   ***********************************************/
+
+  return result;
+
+}
 window.MindspaceSpatialAI = {
 
   version: CONFIG.VERSION,
@@ -4831,6 +5268,7 @@ analyzeLifeProfile: analyzeLifeProfile,
 validateLifeProfile: validateLifeProfile,
 generateImage: generateImage,
 editCharacterImage: editCharacterImage,
+editEnvironmentImage: editEnvironmentImage,
 analyzeAttachment: analyzeAttachment,
 
 analyzeSkillPosition: analyzeSkillPosition,
