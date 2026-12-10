@@ -1882,6 +1882,16 @@ if (
 
 const requiresImage = true;
 
+const description = clean(
+
+  command.description ||
+
+  environment.description ||
+
+  command.imagePrompt
+
+);
+
   const imagePrompt = clean(
 
     command.imagePrompt,
