@@ -730,6 +730,18 @@ if (parentAssetId) {
  * 06 想像接力來源
  ***********************************************/
 
+/*************************************************
+ * FIX 07-B6
+ * 完整環境收藏與想像接力
+ *
+ * 01 收藏目前完整背景
+ * 02 保留真實 OpenAI 來源
+ * 03 保留原始素材來源
+ * 04 使用既有 Firebase 新增素材接口
+ * 05 不傳送原始素材 ID 作為儲存 ID
+ * 06 保留舊版環境素材相容性
+ *************************************************/
+
 async function saveEnvironment(
 
   environmentId,
@@ -746,6 +758,10 @@ async function saveEnvironment(
 
     async function() {
 
+      /*******************************************
+       * 01｜取得目前環境模組
+       *******************************************/
+
       const environment =
 
         window.MindspaceSpatialEnvironment;
@@ -760,13 +776,27 @@ async function saveEnvironment(
 
       ) {
 
-        throw new Error("環境匯出接口尚未載入");
+        throw new Error(
+
+          "環境匯出接口尚未載入"
+
+        );
 
       }
+
+
+      /*******************************************
+       * 02｜匯出目前最新環境圖片
+       *******************************************/
 
       const asset =
 
         await environment.exportLibraryAsset(id);
+
+
+      /*******************************************
+       * 03｜驗證真實 AI 素材來源
+       *******************************************/
 
       if (
 
@@ -778,9 +808,18 @@ async function saveEnvironment(
 
       ) {
 
-        throw new Error("環境素材資料不完整");
+        throw new Error(
+
+          "環境素材資料不完整"
+
+        );
 
       }
+
+
+      /*******************************************
+       * 04｜保留舊版素材相容性
+       *******************************************/
 
       if (
 
@@ -792,9 +831,18 @@ async function saveEnvironment(
 
       ) {
 
-        throw new Error("環境素材類型不正確");
+        throw new Error(
+
+          "環境素材類型不正確"
+
+        );
 
       }
+
+
+      /*******************************************
+       * 05｜建立新素材名稱
+       *******************************************/
 
       const name = clean(
 
@@ -806,12 +854,19 @@ async function saveEnvironment(
 
       if (!name) {
 
-        throw new Error("缺少環境名稱");
+        throw new Error(
+
+          "缺少環境名稱"
+
+        );
 
       }
 
+
       /*******************************************
-       * 完整環境素材
+       * 06｜建立全新的環境素材資料
+       *
+       * 不使用原始素材 ID 作為儲存 ID。
        *******************************************/
 
       const payload = {
@@ -846,37 +901,121 @@ async function saveEnvironment(
 
       };
 
+
       /*******************************************
-       * 想像接力來源
+       * 07｜記錄想像接力來源
+       *
+       * parentAssetId 只記錄創作來源，
+       * 不作為更新或覆蓋的目標。
        *******************************************/
 
-     const parentAssetId =
-  asset.parentAssetId ||
-  options.parentAssetId ||
-  null;
+      const parentAssetId =
 
-if (parentAssetId) {
+        asset.parentAssetId ||
 
-  payload.parentAssetId = parentAssetId;
+        options.parentAssetId ||
 
-}
+        null;
+
+      if (parentAssetId) {
+
+        payload.parentAssetId =
+
+          String(parentAssetId);
+
+      }
+
+
+      /*******************************************
+       * 08｜驗證素材資料
+       *******************************************/
 
       validateMetadata(payload);
 
+
       /*******************************************
-       * Firebase 永久保存
+       * 09｜收藏診斷
+       *******************************************/
+
+      console.info(
+
+        "[Mindspace Library] FIX 07-B6 Saving",
+
+        {
+
+          action: "SAVE_ENVIRONMENT",
+
+          instanceId: id,
+
+          name: name,
+
+          environmentKind: asset.kind,
+
+          revision: asset.revision || 1,
+
+          parentAssetId:
+
+            parentAssetId || null,
+
+          fullBackground:
+
+            asset.kind === "BACKGROUND",
+
+          provider:
+
+            asset.provenance.provider,
+
+          requestId:
+
+            asset.provenance.requestId
+
+        }
+
+      );
+
+
+      /*******************************************
+       * 10｜使用原有 Firebase 儲存功能
        *******************************************/
 
       const firebase = getFirebase();
 
-      return await firebase.saveAsset(payload);
+      const savedAsset =
+
+        await firebase.saveAsset(payload);
+
+
+      /*******************************************
+       * 11｜記錄儲存結果
+       *******************************************/
+
+      console.info(
+
+        "[Mindspace Library] FIX 07-B6 Saved",
+
+        {
+
+          action: "ENVIRONMENT_SAVE_COMPLETED",
+
+          name: name,
+
+          parentAssetId:
+
+            parentAssetId || null,
+
+          result: savedAsset
+
+        }
+
+      );
+
+      return savedAsset;
 
     }
 
   );
 
 }
-
 
   /***********************************************
    * 10｜讀取雲端素材
