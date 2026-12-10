@@ -19,7 +19,7 @@
 (function () {
 
   const CONFIG = {
-    VERSION: "1.14.1",
+    VERSION: "1.14.2",
     MAX_HISTORY: 30,
     MAX_CONTEXT_HISTORY: 8,
     MAX_CONTEXT_ROLES: 8,
@@ -4849,34 +4849,48 @@ const observer =
           role.progress.story = true;
         }
       }
-     /***********************************************
- * STEP 2.5｜真實 AI 世界生成
- ***********************************************/
+    /*************************************************
+ * FIX 07-B5
+ * 真實 AI 完整環境融合指令
+ *
+ * 01 保留兒童想像
+ * 02 不依賴獨立物件 ID
+ * 03 所有環境操作使用完整背景
+ * 04 驗證真實 OpenAI 指令
+ * 05 保留原有角色與技能
+ *************************************************/
 
 if (
 
   command.intent === "ENVIRONMENT" &&
 
-command.environment &&
+  command.environment &&
 
-[
+  [
 
-  "ADD",
+    "ADD",
 
-  "MOVE",
+    "MOVE",
 
-  "RESIZE",
+    "RESIZE",
 
-  "MODIFY",
+    "MODIFY",
 
-  "BACKGROUND"
+    "REMOVE",
 
-].includes(
+    "BACKGROUND"
 
-  command.environment.operation
+  ].includes(
 
-) 
+    command.environment.operation
+
+  )
+
 ) {
+
+  /***********************************************
+   * 01｜驗證真實 OpenAI 語意理解
+   ***********************************************/
 
   if (
 
@@ -4898,6 +4912,11 @@ command.environment &&
 
   }
 
+
+  /***********************************************
+   * 02｜確認環境模組存在
+   ***********************************************/
+
   if (!window.MindspaceSpatialEnvironment) {
 
     throw new Error(
@@ -4908,6 +4927,88 @@ command.environment &&
 
   }
 
+
+  /***********************************************
+   * 03｜建立完整背景編輯指令
+   ***********************************************/
+
+  const environmentCommand = clone(command);
+
+  environmentCommand.needsImage = true;
+
+  environmentCommand.environment.targetId = "";
+
+  environmentCommand.imagePrompt = String(
+
+    environmentCommand.imagePrompt ||
+
+    environmentCommand.environment.description ||
+
+    environmentCommand.description ||
+
+    ""
+
+  ).trim().slice(0, 3000);
+
+
+  /***********************************************
+   * 04｜確認兒童創作內容有效
+   ***********************************************/
+
+  if (!environmentCommand.imagePrompt) {
+
+    throw new Error(
+
+      "缺少有效的環境創作指令"
+
+    );
+
+  }
+
+
+  /***********************************************
+   * 05｜記錄環境語意理解結果
+   ***********************************************/
+
+  console.info(
+
+    "[Mindspace Companion] FIX 07-B5",
+
+    {
+
+      intent: "ENVIRONMENT",
+
+      operation:
+
+        environmentCommand.environment.operation,
+
+      description:
+
+        environmentCommand.description,
+
+      imagePrompt:
+
+        environmentCommand.imagePrompt,
+
+      mode: "FULL_BACKGROUND",
+
+      needsImage: true,
+
+      provider: result.provider,
+
+      responseId: result.responseId,
+
+      requestId: result.requestId
+
+    }
+
+  );
+
+
+  /***********************************************
+   * 06｜傳送完整背景融合請求
+   ***********************************************/
+
   emit(
 
     "mindspace:environment-request",
@@ -4916,7 +5017,7 @@ command.environment &&
 
       roleId: roleId,
 
-      command: clone(command),
+      command: environmentCommand,
 
       provider: result.provider,
 
